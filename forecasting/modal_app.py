@@ -441,7 +441,7 @@ def evaluate(
 
 @train_app.function(
     image=hopper_image,
-    gpu="H200:2",
+    gpu="H200",
     timeout=7200,
     volumes=VOLUMES,
     secrets=[secret],
@@ -459,7 +459,7 @@ def evaluate_hf(
     max_tokens: int = 0,
     batch_size: int = 0,
 ) -> dict:
-    """The same eval on transformers (``--backend hf``) and two H200s of the Hopper image, which has no vLLM."""
+    """The same eval on transformers (``--backend hf``) and one H200 of the Hopper image, which has no vLLM."""
     return _evaluate(
         "hf",
         data_path=data_path,
