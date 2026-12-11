@@ -5,6 +5,7 @@ H200. One local entrypoint per step: `modal run scripts/clinical_framing/modal_a
 
 import contextlib
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -37,6 +38,7 @@ RUNS_MOUNT = Path("/runs")
 WORK_DIR = RUNS_MOUNT / "ft-nemotron"
 DATA_DIR = WORK_DIR / "data"
 BASE_SNAPSHOT = HF_MOUNT / "hub" / f"models--{MODEL_ID.replace('/', '--')}" / "snapshots" / MODEL_REVISION
+BASE_TOKENIZER_FILES = ("chat_template.jinja", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json")
 
 # Inside a container this module sits under /root, and the repo is the image's /workspace.
 REPO_DIR = Path(__file__).resolve().parents[2] if modal.is_local() else REMOTE_REPO
@@ -136,7 +138,17 @@ def train(recipe: str, script: str, run: str, dataset: Path, model: str, overrid
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
     run_command(["torchrun", f"--nproc_per_node={TRAIN_GPUS}", script, str(config_path), *shlex.split(overrides)])
-    return str(resolve_final_checkpoint(run))
+    checkpoint = resolve_final_checkpoint(run)
+    restore_base_tokenizer(checkpoint)
+    return str(checkpoint)
+
+
+def restore_base_tokenizer(checkpoint: Path) -> None:
+    """Put the base release's tokenizer files back into ``checkpoint``: the GRPO recipe trains under a letter-answer
+    template and both recipes override the pad token, while the served checkpoint keeps the release's chat template."""
+    for name in BASE_TOKENIZER_FILES:
+        shutil.copyfile(require_file(BASE_SNAPSHOT / name, "run download_model first"), checkpoint / name)
+    RUNS.commit()
 
 
 @app.function(image=halo_image, volumes=volumes, secrets=[HF_SECRET], cpu=4, memory=16384, timeout=DOWNLOAD_TIMEOUT_S)

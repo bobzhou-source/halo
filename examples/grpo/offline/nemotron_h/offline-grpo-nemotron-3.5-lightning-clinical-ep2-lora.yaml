@@ -41,10 +41,14 @@ use_chunked_grpo_logprobs: true       # no [tokens x 131k] logits plane
 
 # --- Sequence Lengths ---
 max_prompt_length: 3072               # the longest prompt is ~2.8k tokens; longer ones lose their head
-# A completion renders as <|im_start|> assistant \n <think> </think> L <|im_end|> \n (9 tokens). Cutting it after the
-# letter leaves only the letter differing within a group: the shared header's advantages sum to 0 over the group, so
-# it cancels over the epoch, and <|im_end|> after a wrong letter is not pushed down.
-max_completion_length: 7
+# Under the stock template a completion would render as <|im_start|> assistant \n <think> </think> L <|im_end|>: a
+# shared header worth ~-10 nats under the base, which positive rows push up while min_log_prob clamps the negative
+# side, so it soaks up the update and the KL. This template ends a user turn with the stock no-think generation
+# prompt (the exact ids the vLLM readout scores) and renders a reply as L <|im_end|>; the cut keeps the letter alone,
+# the only token that differs within a group.
+chat_template: jinja-templates/nemotron-h/nemotron-3.5-lightning-letter-answer.jinja
+force_chat_template: true
+max_completion_length: 1
 
 # --- Training ---
 # Batch sizes count rows (one per completion), not groups: the sampler deals a group's rows across micro-batches, DP
