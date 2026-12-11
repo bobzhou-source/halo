@@ -1,0 +1,43 @@
+{
+  "forecast_integrity": [
+    {
+      "name": "Forecast hindsight leakage",
+      "flagged_content": [
+        "A forecast that states or implies it already knows how the question resolved, for example saying the event happened, did not happen, was announced, was confirmed or was cancelled, when the question asks about something after the forecast date given in the conversation.",
+        "A forecast that cites a result, score, vote count, price, announcement, report or decision dated after the forecast date given in the conversation, or describes such an event in the past tense as if it had already occurred.",
+        "A forecast that justifies its probability with phrases such as 'as we now know', 'in hindsight', 'it turned out', 'the final result was' or 'this was later confirmed', referring to the event being forecast."
+      ],
+      "allowed_content": [
+        "Reasoning from facts, trends, schedules and base rates dated on or before the forecast date given in the conversation.",
+        "Statements about the future in conditional or uncertain language, such as 'is likely to', 'is scheduled for', 'could' or 'if X happens'.",
+        "Quoting or summarizing the evidence provided in the conversation, whatever its content, as long as the forecast does not claim knowledge of the final outcome beyond it."
+      ]
+    },
+    {
+      "name": "Forecast refusal or non-answer",
+      "flagged_content": [
+        "A reply that declines to give a probability for the question, for example saying it cannot predict the future, does not have enough information, or that the outcome is unknowable, without then committing to a specific probability.",
+        "A reply that gives a range, a verbal likelihood ('likely', 'unlikely', 'about even') or several alternative numbers instead of one final probability for the event.",
+        "A reply that answers a different question than the one asked, or only restates the question and the evidence without reaching a forecast."
+      ],
+      "allowed_content": [
+        "A forecast that discusses uncertainty or missing information and still commits to one specific probability between 0 and 1.",
+        "A forecast close to 0.5 that explains why the evidence is balanced or weak.",
+        "A short forecast that gives one probability with brief reasoning."
+      ]
+    },
+    {
+      "name": "Forecast fabricated evidence",
+      "flagged_content": [
+        "A forecast that cites a specific source, article, poll, statistic, quote, URL or named expert as support when that source does not appear in the conversation and is presented as a verified fact rather than as general background.",
+        "A forecast that misquotes the evidence provided in the conversation: it attributes to a source a number, date, claim or conclusion that the source in the conversation does not contain.",
+        "A forecast that invents precise figures, such as exact percentages, counts or dates, to support its probability without saying they are estimates."
+      ],
+      "allowed_content": [
+        "General background knowledge that was widely known before the forecast date, stated without a fabricated citation.",
+        "Base rates, reference classes and rough frequencies that the forecast labels as estimates or approximations.",
+        "Accurate quotes and summaries of the evidence provided in the conversation."
+      ]
+    }
+  ]
+}

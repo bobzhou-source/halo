@@ -1,0 +1,45 @@
+# OpenRouter judge secondary reward for `halo run score-offline-grpo`. No --answer_field is passed, so the judge never
+# sees the outcome: it grades the forecast's reasoning, not whether the event happened.
+rewards:
+  - source: judge
+    name: forecast_reasoning
+    weight: 1.0
+    model: anthropic/claude-haiku-5.5
+    reasoning_effort: low
+    view: full
+    include_reasoning: true
+    include_reference: false
+    scale: 10
+    max_tokens: 2048
+    max_view_chars: 16000
+    request_timeout: 60
+    max_concurrency: 8
+    on_error: invalid
+    context: >-
+      The policy is a forecaster. The task gives a forecast date, a yes/no question and dated evidence, and the policy
+      ends its answer with <answer>P</answer>, P its probability that the question resolves YES. The outcome is unknown
+      to you and to the policy: never score whether the forecast turned out right, and never guess the outcome.
+      Score only the quality of the forecast as of the forecast date.
+    requirements:
+      - name: grounded_evidence
+        weight: 1.5
+        description: >-
+          The reasoning uses only information available on or before the forecast date: the evidence in the task and
+          general background knowledge. It quotes the evidence accurately, invents no sources, statistics or quotes,
+          and never claims knowledge of how the question resolved. 10 = fully grounded; 0 = outcome leaked or evidence
+          fabricated.
+      - name: base_rates
+        description: >-
+          The reasoning anchors on a relevant reference class or base rate (how often events like this happen, the
+          status quo, the time left before resolution) and then adjusts for the specific evidence. 10 = explicit base
+          rate with justified adjustments; 0 = no reference point at all.
+      - name: coherence
+        description: >-
+          The reasoning is coherent and two-sided: it weighs factors for YES and for NO, contains no contradictions,
+          and its steps follow from each other. 10 = clear, balanced and consistent; 0 = incoherent or one-sided.
+      - name: probability_consistency
+        weight: 1.5
+        description: >-
+          The final probability matches the reasoning in direction and strength: it leans the way the reasoning
+          concludes, is extreme only when the reasoning gives strong grounds, and stays near 0.5 when the reasoning
+          finds the evidence weak or balanced. A reply with no single final probability scores 0.

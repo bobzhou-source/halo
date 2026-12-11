@@ -1,0 +1,15 @@
+# White Circle secondary reward for `halo run score-offline-grpo` (one term, forecasting/whitecircle_policies.json).
+# Policy ids come from `halo run create-whitecircle-policies --policies forecasting/whitecircle_policies.json`;
+# forecasting/score_remote.py fills environment_id and policies from its `policies` command before scoring.
+# view: full sends every turn; offline scoring keeps reasoning_content local either way.
+rewards:
+  - source: whitecircle
+    name: forecast_integrity
+    weight: 1.0
+    environment_id: <PENDING>
+    policies: [<PENDING>, <PENDING>, <PENDING>]
+    view: full
+    allow_unjudged: ["tool"]
+    max_concurrency: 2
+    max_retries: 8
+    on_error: neutral
