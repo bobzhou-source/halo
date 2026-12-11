@@ -33,10 +33,7 @@ license: other
 task_categories: [text-classification]
 language: [en]
 tags: [forecasting, calibration, halo-competition]
-configs:
-- config_name: default
-  data_files:
-{data_files}
+{configs}
 ---
 # Chronological forecasting eval
 
@@ -59,10 +56,7 @@ Score with `python -m forecasting.eval --data <this repo> --split test --seeds 0
 _TRAIN_CARD = """---
 license: other
 tags: [forecasting, calibration, offline-grpo, halo-competition]
-configs:
-- config_name: default
-  data_files:
-{data_files}
+{configs}
 ---
 # Chronological forecasting train set
 
@@ -70,12 +64,12 @@ configs:
 
 {counts}
 
-- `questions`: training questions from `{source}` (revision `{source_revision}`) with pre-due-date evidence.
-- `offline_main`: Halo offline GRPO rows (`prompt`, `completions`, `rewards`, `reasoning_effort`), eight
-  `{base}` completions per question scored by the clamped log score of the true outcome, ties ranked by the
+- `questions` config: training questions from `{source}` (revision `{source_revision}`) with pre-due-date evidence.
+- `offline` config, `main` split: Halo offline GRPO rows (`prompt`, `completions`, `rewards`, `reasoning_effort`),
+  eight `{base}` completions per question scored by the clamped log score of the true outcome, ties ranked by the
   integrity terms.
-- `offline_permuted`: the same completions scored against outcomes permuted across questions, the falsification
-  control.
+- `offline` config, `permuted` split: the same completions scored against outcomes permuted across questions, the
+  falsification control.
 
 Every training question's forecast due date precedes every eval question's.
 """
@@ -95,52 +89,73 @@ exported as the Polyak EMA (decay 0.995) of the trained weights. Prompt format a
 """
 
 
-def _write_parquet(rows: list[dict], path: Path) -> None:
-    pq.write_table(pa.Table.from_pylist(rows), path)
+def _aligned(rows: list[dict], columns: list[str]) -> list[dict]:
+    return [{column: row.get(column) for column in columns} for row in rows]
 
 
-def _data_files(splits: dict[str, list[dict]]) -> str:
-    return "\n".join(f"  - split: {name}\n    path: data/{name}.parquet" for name in splits)
+def _configs_yaml(configs: dict[str, dict[str, list[dict]]]) -> str:
+    lines = ["configs:"]
+    for config, splits in configs.items():
+        lines += [f"- config_name: {config}", "  data_files:"]
+        lines += [f"  - split: {split}\n    path: data/{config}/{split}.parquet" for split in splits]
+    return "\n".join(lines)
 
 
-def _counts(splits: dict[str, list[dict]]) -> str:
-    return "\n".join(f"- `{name}`: {len(rows):,} rows" for name, rows in splits.items())
+def _counts(configs: dict[str, dict[str, list[dict]]]) -> str:
+    return "\n".join(
+        f"- `{config}` / `{split}`: {len(rows):,} rows"
+        for config, splits in configs.items()
+        for split, rows in splits.items()
+    )
 
 
-def _upload_dataset(api: HfApi, repo: str, splits: dict[str, list[dict]], card: str) -> None:
+def _upload_dataset(api: HfApi, repo: str, configs: dict[str, dict[str, list[dict]]], card: str) -> None:
+    """Splits of one config share a schema, so a column only some splits carry is null in the others."""
     api.create_repo(repo, repo_type="dataset", private=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
-        (root / "data").mkdir()
-        for name, rows in splits.items():
-            _write_parquet(rows, root / "data" / f"{name}.parquet")
+        for config, splits in configs.items():
+            columns = sorted({column for rows in splits.values() for row in rows for column in row})
+            schema = pa.Table.from_pylist([row for rows in splits.values() for row in _aligned(rows, columns)]).schema
+            (root / "data" / config).mkdir(parents=True)
+            for split, rows in splits.items():
+                table = pa.Table.from_pylist(_aligned(rows, columns), schema=schema)
+                pq.write_table(table, root / "data" / config / f"{split}.parquet")
         (root / "README.md").write_text(card, encoding="utf-8")
-        api.upload_folder(repo_id=repo, repo_type="dataset", folder_path=root, commit_message="Upload splits")
-    logger.info(f"uploaded {repo}: {', '.join(f'{k}={len(v)}' for k, v in splits.items())}")
+        api.upload_folder(
+            repo_id=repo,
+            repo_type="dataset",
+            folder_path=root,
+            commit_message="Upload splits",
+            delete_patterns="data/**",
+        )
+    logger.info(f"uploaded {repo}: {_counts(configs).replace(chr(10), ', ')}")
 
 
 def publish_datasets(api: HfApi, splits_dir: Path, rollouts_dir: Path, owner: str) -> dict[str, str]:
     """Create or update the private eval and train dataset repos; returns their ids."""
-    eval_splits = {name: read_jsonl(splits_dir / f"{name}.jsonl") for name in EVAL_SPLITS}
-    train_splits = {
-        "questions": read_jsonl(splits_dir / "train_rl.jsonl"),
-        "offline_main": read_jsonl(rollouts_dir / "train-rl-main.jsonl"),
-        "offline_permuted": read_jsonl(rollouts_dir / "train-rl-permuted.jsonl"),
+    eval_configs = {"default": {name: read_jsonl(splits_dir / f"{name}.jsonl") for name in EVAL_SPLITS}}
+    train_configs = {
+        "questions": {"train": read_jsonl(splits_dir / "train_rl.jsonl")},
+        "offline": {
+            "main": read_jsonl(rollouts_dir / "train-rl-main.jsonl"),
+            "permuted": read_jsonl(rollouts_dir / "train-rl-permuted.jsonl"),
+        },
     }
     repos = {"eval": f"{owner}/muse-glimmer-forecasting-eval", "train": f"{owner}/muse-glimmer-forecasting-train"}
     shared = {"competition": COMPETITION_LINE, "source": DATASET_ID, "source_revision": DATASET_REVISION}
     _upload_dataset(
         api,
         repos["eval"],
-        eval_splits,
-        _EVAL_CARD.format(data_files=_data_files(eval_splits), counts=_counts(eval_splits), **shared),
+        eval_configs,
+        _EVAL_CARD.format(configs=_configs_yaml(eval_configs), counts=_counts(eval_configs), **shared),
     )
     _upload_dataset(
         api,
         repos["train"],
-        train_splits,
+        train_configs,
         _TRAIN_CARD.format(
-            data_files=_data_files(train_splits), counts=_counts(train_splits), base=BASE_MODEL, **shared
+            configs=_configs_yaml(train_configs), counts=_counts(train_configs), base=BASE_MODEL, **shared
         ),
     )
     return repos
