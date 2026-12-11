@@ -11,6 +11,7 @@ from halo.callbacks.efficiency import EfficiencyCallback
 from halo.callbacks.moe_metrics import MoEMetricsCallback
 from halo.callbacks.parameter_stats import ParameterStatsCallback
 from halo.callbacks.torch_profiler import TorchProfilerCallback
+from halo.callbacks.weight_ema import WeightEmaCallback
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.models.moe.balancing import BIAS_UPDATE_MODES, BalancingMode
 from halo.models.moe.config_fields import resolve_moe_routing
@@ -100,6 +101,8 @@ def build_run_callbacks(
                 memory_snapshot=args.profiler_record_memory_snapshot,
             )
         )
+    if args.weight_ema_decay > 0:
+        callbacks.append(WeightEmaCallback(args.weight_ema_decay))
     return callbacks
 
 

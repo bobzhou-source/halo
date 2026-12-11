@@ -1,0 +1,89 @@
+# Clinical-framing letter SFT — NVIDIA Nemotron 3.5 Lightning (nemotron_h, 31.6B parameters, 29.4B of them routed
+# experts) on 2x H200, EP=2 LoRA: attention and Mamba adapters via PEFT, routed experts via native grouped expert-LoRA.
+# Each row is one user turn (context, question, lettered options) and one assistant letter, rendered by the hub
+# template as <|im_start|>assistant\n<think></think>L<|im_end|>; the readout scores that letter with the same prefix.
+# Budget at $4.99/GPU-h: ~6.7k rows x ~600 tokens = ~4M tokens/epoch; at the ep8 recipe's ~6-7k tok/s per rank the
+# two epochs take ~12 min, plus ~10 min load and the ~59 GiB folded save: ~25 min x 2 GPUs = ~0.8 GPU-h = ~$4
+# (--num_train_epochs=1 saves ~$1).
+# See agent-docs/models/nemotron-h.md.
+# Launch: torchrun --nproc_per_node=2 scripts/training/sft.py <this config>
+#   (Modal: scripts/clinical_framing/modal_app.py::train_sft, which points dataset at the uploaded file)
+
+# --- Model ---
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+# The adapters leave the router frozen, so bias_update would only re-route the base on these short prompts and ship
+# the moved bias in the export; none keeps the release's routing. Nemotron-H's EP layers bypass the metrics hooks.
+moe_balancing: none
+enable_moe_metrics: false
+
+# --- Dataset ---
+# One {"messages": [user, assistant]} row per item; the launcher replaces this with the uploaded file.
+dataset:
+- data/clinical_framing/sft_canonical.jsonl
+conversation_field: messages
+
+# --- Parallelism & MoE precision ---
+expert_parallel_size: 2               # 128 routed experts -> 64/rank; one dispatch group on 2 GPUs, DP=2
+fp32_grad_reduce: true                # tighter gradient reduction; LoRA-cheap (adapter grads only)
+
+# --- LoRA — attention and Mamba via PEFT; up_proj/down_proj peel to native EP expert-LoRA ---
+use_peft: true
+lora_r: 32                            # a multiple of 8: the grouped kernel's stride
+lora_alpha: 64                        # scaling = alpha/r = 2
+lora_dropout: 0.0
+lora_target_modules:
+# Attention (6/52 layers)
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+# Mamba (23/52 layers). conv1d stays out: the mixer reads its weight directly, and an adapter on it is refused.
+- in_proj
+- out_proj
+# Routed experts (128 x 23 layers): peeled by split_expert_lora_targets to grouped adapters inside the EP layers. The
+# shared expert (inside the EP layer, no LoRA route) and the router stay frozen.
+- up_proj
+- down_proj
+merge_expert_lora_on_save: true       # fold both halves into the base at the save -> a checkpoint vLLM serves
+
+# --- Attention & sequence ---
+# Packed rows keep their documents apart: the Mamba scan and conv read seq_idx, attention cu_seq_lens.
+packing: true
+max_length: 8192                      # ~14 rows per pack; the longest row is ~2.8k tokens
+
+# --- Training schedule ---
+per_device_train_batch_size: 1        # batch>1 flattens into one wider row; scale with GA
+gradient_accumulation_steps: 2        # 1 x 2 x 2 GPUs = 4 packs, ~55 rows per step, ~115 steps per epoch
+num_train_epochs: 2.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true                 # EP requires reentrant GC
+
+# --- Optimizer & LR schedule ---
+learning_rate: 1.0e-04                # the generic LoRA SFT start (agent-docs/optimization/peft.md)
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+
+# --- Checkpointing ---
+# No eval split: the readout scores held-out sets on vLLM. Only the final step saves (transformers saves at
+# max_steps), one folded ~59 GiB checkpoint.
+save_strategy: steps
+save_steps: 100000
+save_total_limit: 1
+save_only_model: true
+output_dir: checkpoints/nemotron-3.5-lightning-clinical-canonical-ep2-lora
+generate_eval_examples: false
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Tokens & chat template ---
+# The tokenizer pads with its eos, <|im_end|>; <unk> is the pad id the release's config records, so an export keeps it.
+pad_token: <unk>
+# Spans start at the marker, so the header and its empty think block train with the letter and <|im_end|>.
+assistant_message_template: "<|im_start|>assistant\n"

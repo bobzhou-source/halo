@@ -378,6 +378,15 @@ class CommonScriptArguments(TorchProfilerArguments, CheckpointArguments, ModelLo
             "See agent-docs/reference/trainer-architecture.md#non-finite-steps."
         },
     )
+    weight_ema_decay: float = field(
+        default=0.0,
+        metadata={
+            "help": "Above 0, keep an fp32 exponential moving average of the trained parameters at this decay "
+            "(ramped in as min(decay, (1+n)/(10+n)) over the n-th update) and write it over them at the last step, "
+            "so the final save holds the average; earlier saves hold the stepped weights. 0 is off. Refuses resume "
+            "and load_best_model_at_end. See agent-docs/training-methods/callbacks.md#weightemacallback."
+        },
+    )
 
     def __post_init__(self):
         if self.project_name == _DEFAULT_PROJECT:
@@ -404,6 +413,7 @@ class CommonScriptArguments(TorchProfilerArguments, CheckpointArguments, ModelLo
         require_finite(owner, gt=0, lt=1, why=" (a proportion)", **present(test_size=self.test_size))
         require_finite(owner, gt=0, **present(num_full_model_params=self.num_full_model_params))
         require_finite(owner, gt=0, router_balancing_rate=self.router_balancing_rate)
+        require_finite(owner, ge=0, lt=1, weight_ema_decay=self.weight_ema_decay)
         require_int(owner, ge=0, max_consecutive_nonfinite_steps=self.max_consecutive_nonfinite_steps)
         if self.force_chat_template and not self.chat_template:
             raise ValueError(f"{owner}: force_chat_template: true has no chat_template to apply. Set one, or drop it.")

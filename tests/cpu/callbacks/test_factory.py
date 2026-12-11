@@ -38,6 +38,7 @@ def _every_callback_args() -> SimpleNamespace:
         profiler_active=1,
         profiler_ranks="0",
         profiler_record_memory_snapshot=False,
+        weight_ema_decay=0.99,
     )
 
 
@@ -69,6 +70,7 @@ def test_the_roster_order(balancing_mode, balancing_callback):
         "EfficiencyCallback",
         balancing_callback,
         "TorchProfilerCallback",
+        "WeightEmaCallback",
     ]
 
 

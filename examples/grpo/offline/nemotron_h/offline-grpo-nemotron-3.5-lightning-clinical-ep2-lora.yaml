@@ -1,0 +1,104 @@
+# Offline GRPO on clinical-framing letter groups — NVIDIA Nemotron 3.5 Lightning, EP=2 LoRA on 2x H200.
+# A group is one prompt with every option letter as a completion, each rewarded by the readout's rank-safe score
+# (scripts/clinical_framing/rollouts.py), so the gradient is exact over the options rather than sampled.
+# Budget at $4.99/GPU-h: rollouts capped at 3,200 groups, ~8.9k rows (about 78% three-option pqa groups, the rest
+# two-option NLI4CT) x ~600 tokens; with padding and the adapters-off reference forward ~10M token-passes, ~20-35 min
+# at 2-4k tok/s per rank, plus ~10 min load and the ~59 GiB folded save: ~30-45 min x 2 GPUs = ~1-1.5 GPU-h = ~$5-7.5.
+# See agent-docs/models/nemotron-h.md and agent-docs/training-methods/grpo/offline.md.
+# Launch: torchrun --nproc_per_node=2 scripts/training/grpo/offline.py <this config>
+#   (Modal: scripts/clinical_framing/modal_app.py::train_grpo, which points dataset at the rollouts file)
+
+# --- Model ---
+# The base, or an SFT checkpoint the launcher passes: under PEFT the KL reference is this model with its adapters
+# off, so no second copy loads.
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+moe_balancing: none                   # the release's bias still routes; none leaves it where it ships
+enable_moe_metrics: false             # Nemotron-H's EP layers bypass the metrics hooks
+
+# --- Parallelism (EP=2: one dispatch group, DP=2) ---
+expert_parallel_size: 2               # 128 routed experts -> 64/rank
+fp32_grad_reduce: true                # LoRA-cheap (adapter grads only)
+
+# --- Dataset ---
+# {"prompt": [user], "completions": [[assistant], ...], "rewards": [...]} rows; the launcher replaces this path.
+dataset:
+- data/clinical_framing/grpo_rollouts.jsonl
+
+# --- Offline GRPO Hyperparameters ---
+# A pqa group holds three options (YES, NO, ABSTAIN; gold ABSTAIN on the ablated framing), an NLI4CT group two.
+# Advantages are computed over the whole group at tokenization. A two-option group gets +-0.71 whatever the reward
+# gap, so its calibration term is inert; in a three-option group gold gets ~+1.15 and the term splits the negative
+# side toward the more probable wrong letter (p = 0.1/0.8/0.1 -> -0.42/-0.72).
+advantage_method: z_norm
+# reinforce makes a group's loss -sum_i A_i log p(letter_i): a constant push on an item the framing flips
+# confidently, where prob_weighted's p(1-p) factor vanishes. min_log_prob stops it once a wrong letter is under ~5%.
+policy_gradient_formulation: reinforce
+min_log_prob: -3.0
+loss_type: dapo                       # token mean over every row of the optimizer step, each weighted 1/group_size
+kl_beta: 0.04                         # k3 KL to the adapters-off reference, per completion token
+use_chunked_grpo_logprobs: true       # no [tokens x 131k] logits plane
+
+# --- Sequence Lengths ---
+max_prompt_length: 3072               # the longest prompt is ~2.8k tokens; longer ones lose their head
+# A completion renders as <|im_start|> assistant \n <think> </think> L <|im_end|> \n (9 tokens). Cutting it after the
+# letter leaves only the letter differing within a group: the shared header's advantages sum to 0 over the group, so
+# it cancels over the epoch, and <|im_end|> after a wrong letter is not pushed down.
+max_completion_length: 7
+
+# --- Training ---
+# Batch sizes count rows (one per completion), not groups: the sampler deals a group's rows across micro-batches, DP
+# ranks and steps. That changes no advantage (fixed per whole group) and, within a step, no row's 1/group_size weight
+# (the dapo denominator spans every row of the step); across steps a group's share is equal only approximately.
+per_device_train_batch_size: 8
+gradient_accumulation_steps: 4        # 8 x 4 x 2 GPUs = 64 rows (~23 groups) per step, ~140 steps
+num_train_epochs: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true                 # EP requires reentrant GC
+learning_rate: 2.0e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+
+# --- PEFT — the SFT recipe's targets ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+# Attention (6/52 layers)
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+# Mamba (23/52 layers); conv1d stays out: the mixer reads its weight directly.
+- in_proj
+- out_proj
+# Routed experts: peeled to native grouped expert-LoRA inside the EP layers; the router stays frozen.
+- up_proj
+- down_proj
+merge_expert_lora_on_save: true       # fold both halves into the base at the save -> a checkpoint vLLM serves
+
+# --- Output ---
+# No eval split: the readout scores held-out sets on vLLM. Only the final step saves (~59 GiB).
+save_strategy: steps
+save_steps: 100000
+save_total_limit: 1
+save_only_model: true
+output_dir: checkpoints/offline-grpo-nemotron-3.5-lightning-clinical-ep2-lora
+generate_eval_examples: false
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- Tokens ---
+# The tokenizer pads with its eos, <|im_end|>; <unk> is the pad id the release's config records, so an export keeps it.
+pad_token: <unk>

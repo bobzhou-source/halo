@@ -19,6 +19,7 @@ Scripts assemble them in `configure_balancing_and_build_callbacks(...)` (`halo/e
 | `VariableSchedulerCallback` | Schedules a model attribute | Added by SMPO (`use_margin_schedule`) and offline GRPO (`initial_min_log_prob`) |
 | `MtpAcceptanceGate` | Fails a head fit whose held-out acceptance fell | `mtp_train_scope: head_only` with `mtp_min_acceptance_gain` set ([MTP heads](../optimization/mtp-heads.md#acceptance)) |
 | `TokenMixCheckpointCallback` | Writes the token mix's fingerprint into each checkpoint's `trainer_state.json` for the resume check | Added by `scripts/training/sft.py` on a `token_sources` run ([Pre-training](pretraining.md#training-from-datatrove-token-folders)) |
+| `WeightEmaCallback` | Averages the trained parameters and writes the average over them before the final save | `weight_ema_decay` above 0 |
 
 ### ParameterStatsCallback
 
@@ -147,6 +148,15 @@ VariableSchedulerCallback("min_log_prob", -2.0, -5.0)
 ```
 
 The attribute lands on the model the Trainer passes in, unwrapped past a DDP/FSDP `.module`, so the value the loss reads is the scheduled one. It moves linearly from `initial_value` to `final_value` over `max_steps`, then holds; a run with no training steps raises at train begin.
+
+### WeightEmaCallback
+
+`weight_ema_decay` above 0 (`halo/callbacks/weight_ema.py`) keeps an fp32 exponential moving average (Polyak averaging) of every parameter the optimizer steps. At the last step it writes the average over the parameters, so the run's final save holds it.
+
+- **The update** runs in `on_step_end`, after each optimizer step: `average ← d·average + (1 − d)·param`, with `d = min(weight_ema_decay, (1 + n) / (10 + n))` for the `n`-th update, so a short run's average is not dominated by the weights it started from. The average starts from the weights at train begin.
+- **Per rank:** each rank averages the shard it holds (a DTensor's local tensor, its EP experts, its PP stage), so the callback runs no collective. It costs 4 bytes per trained element on the rank: little under LoRA, a whole fp32 copy of the rank's shard on a full fine-tune.
+- **The write** happens at step `max_steps`, before transformers' save at that step (`save_strategy: steps`), and the savers read the live parameters, so a `merge_expert_lora_on_save` export folds the averaged adapters. Earlier checkpoints, evaluations before the last step and RL weight sync see the stepped weights; router bias buffers (`bias_update`) are not parameters and stay as stepped.
+- **Refused:** a resume, since no checkpoint holds the average, and `load_best_model_at_end`, which would reload stepped weights. A run that stops before `max_steps` writes no average and warns.
 
 ## MoE balancing modes
 
