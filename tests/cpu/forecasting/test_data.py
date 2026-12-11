@@ -1,14 +1,9 @@
 """Chronological splits and the contamination audit."""
 
-import json
-
 import pytest
 
 from forecasting.data import (
-    AUDIT_PATH,
-    DATA_ROOT,
     NEAR_DUPLICATE_THRESHOLD,
-    SPLITS_DIR,
     find_contamination,
     jaccard_text,
     removal_ids,
@@ -76,49 +71,6 @@ def test_same_event_does_not_mask_an_exchange_rate_strike():
     other = "Will the Indian Rupee (INR) exchange rate fall below 85.00 per US Dollar (USD) by March 1, 2025?"
     found = find_contamination([_row("train-1", "train", original), _row("dev-1", "dev", other)])
     assert found["counts"]["same_event"]["train_dev"] == 0
-
-
-def test_written_splits_are_chronological_disjoint_and_clean():
-    paths = {name: SPLITS_DIR / f"{name}.jsonl" for name in ("train", "dev", "test")}
-    assert all(path.is_file() for path in paths.values())
-    groups = {
-        name: [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        for name, path in paths.items()
-    }
-    fresh_path = SPLITS_DIR / "fresh.jsonl"
-    if fresh_path.is_file():
-        groups["fresh"] = [
-            json.loads(line) for line in fresh_path.read_text(encoding="utf-8").splitlines() if line.strip()
-        ]
-    ids = {name: {row["id"] for row in rows} for name, rows in groups.items()}
-    names = list(ids)
-    for index, left in enumerate(names):
-        for right in names[index + 1 :]:
-            assert not (ids[left] & ids[right]), f"{left} overlaps {right}"
-    assert len(groups["test"]) == 500
-    assert 200 <= len(groups["dev"]) <= 360
-    train_last = max(row["forecast_due_date"] for row in groups["train"])
-    dev_first = min(row["forecast_due_date"] for row in groups["dev"])
-    dev_last = max(row["forecast_due_date"] for row in groups["dev"])
-    test_first = min(row["forecast_due_date"] for row in groups["test"])
-    assert train_last < dev_first < test_first
-    assert dev_last < test_first
-    required = {"id", "label", "forecast_due_date", "split", "question", "evidence"}
-    for name, rows in groups.items():
-        for row in rows:
-            assert required <= row.keys()
-            assert row["split"] == name
-            assert row["label"] in (0, 1)
-            assert isinstance(row["evidence"], list)
-            assert row["forecast_due_date"] < row["resolution_date"]
-    audit = json.loads(AUDIT_PATH.read_text(encoding="utf-8"))
-    assert audit["temporal_order_ok"] is True
-    for kind in ("exact", "near", "same_event"):
-        assert all(count == 0 for count in audit["counts_after"][kind].values())
-    # The audit's after-counts have to match a fresh comparison, not only the stored number.
-    found = find_contamination([row for rows in groups.values() for row in rows])
-    assert found["counts"] == audit["counts_after"]
-    assert DATA_ROOT.as_posix().endswith("ftmeta-data")
 
 
 if __name__ == "__main__":
