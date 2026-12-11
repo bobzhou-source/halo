@@ -1,0 +1,673 @@
+{
+  "borderline_kept_examples": [
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.6845,
+      "masked_jaccard": null,
+      "question_a": "Will a federal court issue a preliminary injunction or temporary restraining order to block the Trump administration's expansion of expedited removal powers by March 15, 2025?",
+      "question_b": "Will a federal court issue a preliminary injunction or temporary restraining order to block the Trump administration's shutdown of USAID by March 15, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.6812,
+      "masked_jaccard": null,
+      "question_a": "Will astronauts Butch Wilmore and Sunita Williams return to Earth from the International Space Station by March 1, 2025?",
+      "question_b": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station by March 31, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "dev_test",
+      "exact": false,
+      "jaccard": 0.6786,
+      "masked_jaccard": null,
+      "question_a": "Will the S&P 500 Index close at or above 6,100.00 points on February 28, 2025?",
+      "question_b": "Will the S&P 500 Index close at or above 6,100.00 points on March 31, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "dev_test",
+      "exact": false,
+      "jaccard": 0.6771,
+      "masked_jaccard": null,
+      "question_a": "Will the Thai national Nattapong Pingsa be released from captivity in Gaza by March 15, 2025?",
+      "question_b": "Will the Thai national Nattapong Pingsa be released from Gaza by March 31, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "dev_test",
+      "exact": false,
+      "jaccard": 0.6646,
+      "masked_jaccard": null,
+      "question_a": "Will the United States Bureau of Labor Statistics report a seasonally adjusted unemployment rate of 4.2% or higher for the month of February 2025?",
+      "question_b": "Will the U.S. Bureau of Labor Statistics report a seasonally adjusted national unemployment rate of 4.2% or higher for the month of March 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.6552,
+      "masked_jaccard": null,
+      "question_a": "Will the official death toll from the stampede at the Prayagraj Mahakumbh Mela on January 29, 2025, exceed 50 by March 15, 2025?",
+      "question_b": "Will the official death toll from the stampede at the Maha Kumbh Mela in Prayagraj on January 29, 2025, exceed 50 by February 15, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.6509,
+      "masked_jaccard": null,
+      "question_a": "Will the Indian Rupee (INR) exchange rate fall below 84.50 per US Dollar (USD) by November 1, 2024?",
+      "question_b": "Will the Indian Rupee (INR) exchange rate fall below 85.00 per US Dollar (USD) by March 1, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "dev_test",
+      "exact": false,
+      "jaccard": 0.6471,
+      "masked_jaccard": null,
+      "question_a": "Will the United States Senate vote to confirm Kash Patel as the Director of the Federal Bureau of Investigation (FBI) by March 15, 2025?",
+      "question_b": "Will Kash Patel be confirmed by the United States Senate as the Director of the Federal Bureau of Investigation (FBI) by March 31, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "dev_test",
+      "exact": false,
+      "jaccard": 0.6471,
+      "masked_jaccard": null,
+      "question_a": "Will the United States Senate vote to confirm Kash Patel as the Director of the Federal Bureau of Investigation (FBI) by March 15, 2025?",
+      "question_b": "Will Kash Patel be confirmed by the United States Senate as the Director of the Federal Bureau of Investigation (FBI) by March 31, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.6438,
+      "masked_jaccard": null,
+      "question_a": "Will Elon Musk officially resign from his position at the Department of Government Efficiency (DOGE) by March 15, 2025?",
+      "question_b": "Will Elon Musk be officially removed or resign from his position as head of the Department of Government Efficiency (DOGE) by March 31, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.6429,
+      "masked_jaccard": null,
+      "question_a": "Will the United Kingdom and India officially sign a comprehensive Free Trade Agreement (FTA) by September 1, 2024?",
+      "question_b": "Will the United States and India officially sign a comprehensive Free Trade Agreement (FTA) by April 1, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "dev_test",
+      "exact": false,
+      "jaccard": 0.6418,
+      "masked_jaccard": null,
+      "question_a": "Will Kash Patel be confirmed by the United States Senate as the Director of the FBI by March 15, 2025?",
+      "question_b": "Will Kash Patel be confirmed by the United States Senate as the Director of the Federal Bureau of Investigation (FBI) by March 31, 2025?",
+      "same_event": false
+    }
+  ],
+  "counts_after": {
+    "exact": {
+      "dev_test": 0,
+      "train_dev": 0,
+      "train_fresh": 0,
+      "train_test": 0
+    },
+    "near": {
+      "dev_test": 0,
+      "train_dev": 0,
+      "train_fresh": 0,
+      "train_test": 0
+    },
+    "same_event": {
+      "train_dev": 0,
+      "train_fresh": 0,
+      "train_test": 0
+    }
+  },
+  "counts_before": {
+    "exact": {
+      "dev_test": 0,
+      "train_dev": 3,
+      "train_fresh": 0,
+      "train_test": 0
+    },
+    "near": {
+      "dev_test": 10,
+      "train_dev": 49,
+      "train_fresh": 0,
+      "train_test": 19
+    },
+    "same_event": {
+      "train_dev": 40,
+      "train_fresh": 0,
+      "train_test": 20
+    }
+  },
+  "dataset_id": "LightningRodLabs/future-as-label-paper-training-dataset",
+  "date_ranges": {
+    "dev": {
+      "count": 287,
+      "forecast_due_max": "2025-02-04",
+      "forecast_due_min": "2025-01-28",
+      "resolution_max": "2025-10-26",
+      "resolution_min": "2025-01-30"
+    },
+    "fresh": {
+      "count": 200,
+      "forecast_due_max": "2026-12-04",
+      "forecast_due_min": "2026-09-24",
+      "resolution_max": "2026-12-11",
+      "resolution_min": "2026-10-01"
+    },
+    "test": {
+      "count": 500,
+      "forecast_due_max": "2025-02-28",
+      "forecast_due_min": "2025-02-05",
+      "resolution_max": "2025-11-22",
+      "resolution_min": "2025-02-07"
+    },
+    "train": {
+      "count": 4899,
+      "forecast_due_max": "2025-01-27",
+      "forecast_due_min": "2024-07-01",
+      "resolution_max": "2025-10-08",
+      "resolution_min": "2024-07-03"
+    }
+  },
+  "method": {
+    "exact": "NFKC casefold, non-alphanumeric collapsed, on question text",
+    "justification": "Normalized question text is NFKC-casefolded, with non-alphanumeric runs collapsed to one space. Exact means those strings are equal. Near-duplicate means character 5-gram Jaccard of at least 0.69. Candidates come from a rare-shingle prefix filter at 0.55 (one extra token, so a pair at or above 0.55 is not missed) and are confirmed by exact set intersection. Every pair on this release from 0.66 to 0.74 was read. The highest score between two different events is 0.6845, an expedited-removal injunction versus a USAID shutdown that share a legal template. From 0.6911 upward the pairs are one event with a different deadline, strike, or spelling. 0.69 sits in that gap.",
+    "near_duplicate": "character 5-gram Jaccard, prefix-filtered at 0.55, confirmed by exact set intersection",
+    "pair_floor": 0.55,
+    "same_event": {
+      "comparisons": [
+        "train_dev",
+        "train_test",
+        "train_fresh"
+      ],
+      "justification": "At 0.80 the astronaut and divorce deadline variants both match. Distinct India trade deals with the UK versus US scored 0.7981; retaining non-date numbers prevents merging different exchange-rate strikes.",
+      "method": "Mask calendar dates and years; require equal surviving digit runs and character 5-gram Jaccard at or above the threshold on the masked question.",
+      "overlaps_exact_and_near": true,
+      "threshold": 0.8
+    },
+    "threshold": 0.69
+  },
+  "removed_dev_count": 9,
+  "removed_dev_ids": [
+    "1a27d219-3b02-4c86-b0ac-9bd7d2481e1c",
+    "54845557-77cf-4191-8ce5-38342815672d",
+    "5d0b46f8-85e6-41c3-8882-fc2e17cd1b89",
+    "62a78ff9-eeb6-445d-a129-aa8fc5ea6487",
+    "770558bc-f303-4f7a-abfa-6a1b0bf549a6",
+    "a95e1862-1bd9-4895-a316-9e90156040b3",
+    "c266a987-6e6d-4b93-a727-1972af1fa4d4",
+    "dc9fa209-3f17-493d-954e-a9d932db926f",
+    "e08c3f97-1467-4098-830e-c88e5b89ad02"
+  ],
+  "removed_examples": [
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7692,
+      "masked_jaccard": 0.8205,
+      "question_a": "Will astronauts Butch Wilmore and Sunita Williams return to Earth from the International Space Station by March 1, 2025?",
+      "question_b": "Will NASA astronauts Butch Wilmore and Suni Williams return to Earth from the International Space Station by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7388,
+      "masked_jaccard": null,
+      "question_a": "Will astronauts Butch Wilmore and Sunita Williams return to Earth from the International Space Station by March 1, 2025?",
+      "question_b": "Will NASA astronauts Butch Wilmore and Suni Williams return to Earth from the International Space Station before March 1, 2025?",
+      "same_event": false
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.8504,
+      "masked_jaccard": 0.9123,
+      "question_a": "Will NASA astronauts Butch Wilmore and Sunita Williams return to Earth from the International Space Station by March 1, 2025?",
+      "question_b": "Will NASA astronauts Butch Wilmore and Suni Williams return to Earth from the International Space Station by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.8168,
+      "masked_jaccard": 0.8049,
+      "question_a": "Will NASA astronauts Butch Wilmore and Sunita Williams return to Earth from the International Space Station by March 1, 2025?",
+      "question_b": "Will NASA astronauts Butch Wilmore and Suni Williams return to Earth from the International Space Station before March 1, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7556,
+      "masked_jaccard": 0.8033,
+      "question_a": "Will NASA astronauts Butch Wilmore and Sunita Williams return to Earth from the International Space Station by March 1, 2025?",
+      "question_b": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station by March 31, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7071,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 10, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7071,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 10, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7955,
+      "masked_jaccard": 1.0,
+      "question_a": "Will NASA astronauts Butch Wilmore and Suni Williams return to Earth from the International Space Station by February 28, 2025?",
+      "question_b": "Will NASA astronauts Butch Wilmore and Suni Williams return to Earth from the International Space Station by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7518,
+      "masked_jaccard": 0.8803,
+      "question_a": "Will NASA astronauts Butch Wilmore and Suni Williams return to Earth from the International Space Station by February 28, 2025?",
+      "question_b": "Will NASA astronauts Butch Wilmore and Suni Williams return to Earth from the International Space Station before March 1, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7376,
+      "masked_jaccard": 0.9145,
+      "question_a": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station (ISS) by February 28, 2025?",
+      "question_b": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station by March 31, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7604,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 15, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7604,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 15, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7985,
+      "masked_jaccard": 1.0,
+      "question_a": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station by February 28, 2025?",
+      "question_b": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station by March 31, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7985,
+      "masked_jaccard": 1.0,
+      "question_a": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station by February 28, 2025?",
+      "question_b": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station by March 31, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7071,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 20, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7071,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 20, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7143,
+      "masked_jaccard": 0.8803,
+      "question_a": "Will the United States Senate confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by January 31, 2025?",
+      "question_b": "Will the United States Senate vote to confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7984,
+      "masked_jaccard": 1.0,
+      "question_a": "Will the United States Senate confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by January 31, 2025?",
+      "question_b": "Will the United States Senate confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.8102,
+      "masked_jaccard": 1.0,
+      "question_a": "Will the United States Senate vote to confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by January 31, 2025?",
+      "question_b": "Will the United States Senate vote to confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7143,
+      "masked_jaccard": 0.8803,
+      "question_a": "Will the United States Senate vote to confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by January 31, 2025?",
+      "question_b": "Will the United States Senate confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by March 15, 2025?",
+      "same_event": true
+    }
+  ],
+  "removed_train_count": 44,
+  "removed_train_ids": [
+    "03d54e99-65a0-44e9-be12-a617e5bd50c1",
+    "05a1ffeb-84a3-4494-8354-eded98d4537b",
+    "0804216c-0717-4fe1-b082-898160a4c2b2",
+    "0fb9e619-0608-4825-9d2d-c5d2d779f98b",
+    "11911149-dd87-4c4c-85f3-fb13c5964d32",
+    "142b265c-5b28-4410-b16e-c18ba71cd945",
+    "20c05dfc-70af-4400-91a9-1200a90573b6",
+    "24725b1b-1d09-4844-901c-68f3e16c6835",
+    "254806fa-b3a3-461f-8e86-1fc836bbc052",
+    "280b259d-ee78-4668-b77b-f7df838acf93",
+    "2921d1e3-5d06-4cd1-a4d2-98b2865fe220",
+    "2bf9c513-b60d-42b1-89a5-f0c3edb9da38",
+    "2e9cf359-ffd2-417b-9b11-b77875ce57e2",
+    "33996b41-e523-4c65-9195-0352c45bfda8",
+    "33f18184-3286-4535-9ccb-d4373e66ae19",
+    "39b0d653-a7d9-4e0d-814d-240b8f49c162",
+    "3bf05d3e-e05d-4881-be07-ec4ec5002603",
+    "4c53852b-1cbe-497d-a8a5-87fc468177c4",
+    "5d1b235c-496d-4b5f-af87-a8aa4a72d098",
+    "628993ca-429d-46b4-b8f5-e1bd35836531",
+    "6cac0a3e-c44a-4d1c-9a8a-e42c1c68a23b",
+    "6cbbbfb7-91f7-4618-b89b-45212b10f664",
+    "7a30514f-097d-41a4-aff3-90b23dbc22b9",
+    "823c81b4-ea75-4833-8e61-06c61ab3118a",
+    "84ad3332-8c96-44cd-ab62-ddf54834f44c",
+    "8adad99e-5adf-49a5-b705-44bfde9152a8",
+    "9c12a24e-627a-4468-81d8-6e8387cd6019",
+    "9f57a07b-0b73-4bc9-9c6e-aede3c9f9411",
+    "af1cdf1b-7a53-4904-8cfd-7df1da4fb5b5",
+    "b219013e-4ef1-492b-90e5-c2335edfca56",
+    "b3154425-35bb-401e-8150-7d4e14366fbe",
+    "b4de6ad6-f444-4a99-a6ac-2ca32f6c8595",
+    "b5e76962-608a-4e45-ab22-df67df4321ed",
+    "b7cf78fd-8dcf-4ec4-b54b-fa53390353eb",
+    "bf1ce3c6-fd67-4584-9ca1-4401b3c0515c",
+    "bf77977c-8bfd-4f98-938d-d244c3dd4509",
+    "c775f534-98a7-4093-bc0e-5b54f54537a9",
+    "cb907acc-42fe-41a9-b1ac-5f2f544d353d",
+    "d966efca-428b-47b0-bfd8-84707b42dadf",
+    "dcc425f0-51af-4594-961d-b5d6361c419f",
+    "df4fe6b3-9cd2-4cfd-bb45-0f7d3fa2b571",
+    "e06d6de2-8701-4237-b091-be1082baa353",
+    "e5b01e40-8cbe-4f47-a74f-132c5171ec7f",
+    "e64cbe64-468c-4ac4-9135-8a35e17371e4"
+  ],
+  "revision": "a7b6dcd4cf32501ce51b0a6c1a264af41288ca86",
+  "same_event_examples": [
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.6408,
+      "masked_jaccard": 0.8734,
+      "question_a": "Will a formal ceasefire agreement be signed between Russia and Ukraine by February 15, 2025?",
+      "question_b": "Will a formal ceasefire agreement between Russia and Ukraine be signed by March 31, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.6423,
+      "masked_jaccard": 0.8053,
+      "question_a": "Will Sunita Williams and Butch Wilmore return to Earth from the International Space Station by February 28, 2025?",
+      "question_b": "Will NASA astronauts Sunita Williams and Butch Wilmore return to Earth from the International Space Station by March 31, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.656,
+      "masked_jaccard": 0.8095,
+      "question_a": "Will Barack Obama and Michelle Obama officially announce a legal separation or file for divorce by March 15, 2025?",
+      "question_b": "Will Barack Obama and Michelle Obama officially announce their separation or file for divorce by April 1, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.6575,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Ukraine be officially invited to join NATO by January 20, 2025?",
+      "question_b": "Will Ukraine be officially invited to join NATO by April 1, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.6579,
+      "masked_jaccard": 1.0,
+      "question_a": "Will the S&P 500 Index close at or above 6,100.00 on January 31, 2025?",
+      "question_b": "Will the S&P 500 Index close at or above 6,100.00 on March 14, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.6579,
+      "masked_jaccard": 1.0,
+      "question_a": "Will the S&P 500 Index close at or above 6,100.00 on January 31, 2025?",
+      "question_b": "Will the S&P 500 Index close at or above 6,100.00 on March 14, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.6692,
+      "masked_jaccard": 0.8491,
+      "question_a": "Will the United States implement a 25% tariff on all goods imported from Mexico and Canada by February 15, 2025?",
+      "question_b": "Will the United States officially implement a 25% tariff on all goods imported from Mexico and Canada by March 31, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.6705,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Siddaramaiah resign as the Chief Minister of Karnataka by December 31, 2024?",
+      "question_b": "Will Siddaramaiah resign as the Chief Minister of Karnataka by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.6911,
+      "masked_jaccard": 0.8095,
+      "question_a": "Will Barack Obama and Michelle Obama officially announce a legal separation or file for divorce by March 15, 2025?",
+      "question_b": "Will Barack Obama and Michelle Obama officially announce their separation or file for divorce by April 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7071,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 10, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7071,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 10, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7071,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 20, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7071,
+      "masked_jaccard": 1.0,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by December 20, 2024?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7143,
+      "masked_jaccard": 0.8803,
+      "question_a": "Will the United States Senate confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by January 31, 2025?",
+      "question_b": "Will the United States Senate vote to confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7143,
+      "masked_jaccard": 0.8803,
+      "question_a": "Will the United States Senate vote to confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by January 31, 2025?",
+      "question_b": "Will the United States Senate confirm Robert F. Kennedy Jr. as the Secretary of Health and Human Services by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7153,
+      "masked_jaccard": 0.8833,
+      "question_a": "Will the United States Senate confirm Kash Patel as the Director of the Federal Bureau of Investigation (FBI) by February 28, 2025?",
+      "question_b": "Will the United States Senate vote to confirm Kash Patel as the Director of the Federal Bureau of Investigation (FBI) by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.7153,
+      "masked_jaccard": 0.8833,
+      "question_a": "Will the United States Senate confirm Kash Patel as the Director of the Federal Bureau of Investigation (FBI) by February 28, 2025?",
+      "question_b": "Will the United States Senate vote to confirm Kash Patel as the Director of the Federal Bureau of Investigation (FBI) by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_test",
+      "exact": false,
+      "jaccard": 0.7161,
+      "masked_jaccard": 0.8702,
+      "question_a": "Will Kash Patel be officially confirmed by the United States Senate as the Director of the Federal Bureau of Investigation (FBI) by February 15, 2025?",
+      "question_b": "Will Kash Patel be confirmed by the United States Senate as the Director of the Federal Bureau of Investigation (FBI) by March 31, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.72,
+      "masked_jaccard": 0.8313,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond before January 15, 2025?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    },
+    {
+      "edge": "train_dev",
+      "exact": false,
+      "jaccard": 0.72,
+      "masked_jaccard": 0.8313,
+      "question_a": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond before January 15, 2025?",
+      "question_b": "Will Sean 'Diddy' Combs be released from federal custody on bail or bond by March 15, 2025?",
+      "same_event": true
+    }
+  ],
+  "temporal_holdout": {
+    "count": 26,
+    "forecast_due_max": "2025-02-05",
+    "forecast_due_min": "2025-02-05",
+    "ids": [
+      "0578aabd-a0bd-4dc2-ba38-e353977fce04",
+      "08de2fac-1c8f-4ec6-9e1d-67fc7ea8fcce",
+      "0990cc33-1406-44e7-9c43-f4e039028c3c",
+      "0b748060-d78f-4c95-b2ea-037cc1351bdb",
+      "152b273a-837d-464b-a3dd-bf6a23f2342b",
+      "287126e7-cd48-41a6-b459-2492c5c8e39f",
+      "31d72d78-32f4-4d6d-b835-a0bff9150b1d",
+      "452c6efb-3f4d-4420-be00-c307a5761550",
+      "4b8418bb-7946-490c-b395-23a093a4cdb1",
+      "51a0e34b-55ce-4e8a-be56-7fc397daa741",
+      "538300ae-89cf-4d81-be87-b2f122a60c0c",
+      "59d38ffe-ffbc-46e9-b684-9d39a96d01b9",
+      "65d78b0a-3904-4f22-af4b-0f32f548632e",
+      "69571f34-b8d2-4357-9918-4a63857a066c",
+      "71b713a2-3ed6-4407-b74d-4f2b6caf42f9",
+      "84693725-8d98-47dc-8903-b21a0b736aa0",
+      "8c7139e8-b53d-4162-91e6-0d4644ce6ec2",
+      "8e2e0921-4910-45b8-b171-bdfdcddeb265",
+      "a391c07a-ae50-48d3-8a48-cd46e4590342",
+      "bce115ac-b3fb-47d5-a606-feb84c72a832",
+      "c15fa972-ad0f-4ce4-a0be-d5664f01a8e1",
+      "c3d8ac2f-313a-4312-a5f9-8d9f0592cdbe",
+      "d8ed82da-7130-4cb3-8129-414400c12dac",
+      "fae16e6f-bfc8-4cf0-b37f-45cb68b61363",
+      "fcd170b0-6360-470f-a3de-af9026d766e9",
+      "fe78591a-a764-46d2-be2c-7b239207ad66"
+    ],
+    "reason": "forecast_due_date is not strictly before the test horizon, so the row cannot sit in dev, and placing it in train would sort it after dev",
+    "resolution_max": "2025-10-23",
+    "resolution_min": "2025-02-07"
+  },
+  "temporal_order_ok": true,
+  "train_rl": {
+    "count": 2500,
+    "evidence_attempted": 2500,
+    "forecast_due_max": "2025-01-27",
+    "forecast_due_min": "2024-10-04",
+    "label_counts": {
+      "0": 1586,
+      "1": 914
+    },
+    "resolution_max": "2025-10-08",
+    "resolution_min": "2024-10-07",
+    "with_evidence": 850
+  }
+}

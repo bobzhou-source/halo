@@ -1,0 +1,51 @@
+{
+  "runs": [
+    {
+      "at": "2026-12-11T06:42:40+00:00",
+      "label": "smoke",
+      "term": "forecast_reasoning",
+      "source": "judge",
+      "model": "anthropic/claude-haiku-5.5",
+      "completions": 16,
+      "scored": 16,
+      "failed": 0,
+      "shards": 1,
+      "failed_shards": [],
+      "wall_seconds": 475.39,
+      "shard_seconds": [
+        38.32
+      ],
+      "completions_per_second": 0.418,
+      "spend_usd": 0.0040385,
+      "usd_per_1k_completions": 0.2524,
+      "spend_scope": "account-level delta (includes any concurrent use of the same key)",
+      "modal_cpu_core_seconds": 76.6
+    },
+    {
+      "at": "2026-12-11T13:08:35+00:00",
+      "label": "train-rl-1600.rollouts.jsonl",
+      "term": "forecast_reasoning",
+      "source": "judge",
+      "model": "anthropic/claude-haiku-5.5",
+      "completions": 9133,
+      "ties_only": true,
+      "rollout_completions": 12800,
+      "scored": 9133,
+      "failed": 0,
+      "shards": 4,
+      "failed_shards": [],
+      "wall_seconds": 618.87,
+      "shard_seconds": [
+        581.88,
+        577.79,
+        546.29,
+        589.32
+      ],
+      "completions_per_second": 15.498,
+      "spend_usd": 3.2018713,
+      "usd_per_1k_completions": 0.3506,
+      "spend_scope": "account-level delta (includes any concurrent use of the same key)",
+      "modal_cpu_core_seconds": 4590.6
+    }
+  ]
+}

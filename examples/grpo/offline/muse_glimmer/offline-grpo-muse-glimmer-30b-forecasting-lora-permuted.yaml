@@ -20,7 +20,7 @@ model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
 use_liger_kernel: false
 
 # --- Dataset ---
-dataset: /mnt/ftmeta/rollouts/train-rl-permuted.jsonl
+dataset: bobzhou0/muse-glimmer-forecasting-train:offline@permuted
 
 # --- Offline GRPO ---
 loss_type: dapo

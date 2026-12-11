@@ -1,0 +1,14 @@
+brier mean_diff=0.010941 ci95=[-0.001047, 0.024357] p=0.079000 n_clusters=200
+log_score mean_diff=-0.056535 ci95=[-0.113589, 0.002065] p=0.058000 n_clusters=200
+ece mean_diff=0.013910 ci95=[-0.011777, 0.042043] p=0.310000 n_clusters=200
+reliability mean_diff=0.012392 ci95=[-0.001127, 0.026277] p=0.075000 n_clusters=200
+resolution mean_diff=-0.000235 ci95=[-0.011772, 0.009679] p=0.885000 n_clusters=200
+uncertainty mean_diff=0.000000 ci95=[0.000000, 0.000000] p=1.000000 n_clusters=200
+malformed_rate diff=-0.001667
+diff_in_diff brier mean_diff=0.001949 ci95=[-0.008568, 0.011818] p=0.733000 n_clusters=200
+diff_in_diff log_score mean_diff=-0.073709 ci95=[-0.143728, -0.014559] p=0.011000 n_clusters=200
+diff_in_diff ece mean_diff=-0.002323 ci95=[-0.021893, 0.029315] p=0.942000 n_clusters=200
+diff_in_diff reliability mean_diff=0.000989 ci95=[-0.010996, 0.013353] p=0.906000 n_clusters=200
+diff_in_diff resolution mean_diff=-0.001565 ci95=[-0.012896, 0.009264] p=0.770000 n_clusters=200
+diff_in_diff uncertainty mean_diff=0.000000 ci95=[0.000000, 0.000000] p=1.000000 n_clusters=200
+diff_in_diff malformed_rate diff=0.003333

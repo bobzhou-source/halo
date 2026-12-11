@@ -577,7 +577,7 @@ def test_recipes_keep_the_lora_contract_and_differ_only_by_dataset_and_output():
     assert keys["resume_from_checkpoint"] == "true"
     assert not keys["output_dir"].startswith("/")
     permuted_dataset = _active(permuted_text)["dataset"]
-    assert keys["dataset"].startswith("/mnt/ftmeta/rollouts/")
+    assert keys["dataset"] == "bobzhou0/muse-glimmer-forecasting-train:offline@main"
     assert permuted_dataset != keys["dataset"] and "permuted" in permuted_dataset
     assert _LORA in main_text
     assert "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline" in main_text

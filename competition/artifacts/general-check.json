@@ -1,0 +1,166 @@
+{
+ "general-base": {
+  "tasks": {
+   "mmlu": {
+    "n": 300,
+    "base_accuracy": 0.91
+   },
+   "gsm8k": {
+    "n": 300,
+    "base_accuracy": 0.9666666666666667
+   },
+   "instructions": {
+    "n": 150,
+    "base_accuracy": 1.0
+   }
+  },
+  "overall": {
+   "n": 750,
+   "base_accuracy": 0.9506666666666667
+  },
+  "imports": {
+   "lm_eval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'lm_eval'"
+   },
+   "ifeval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'ifeval'"
+   },
+   "datasets": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'datasets'"
+   },
+   "numpy": {
+    "importable": true,
+    "module": "numpy"
+   },
+   "transformers": {
+    "importable": true,
+    "module": "transformers"
+   },
+   "openai": {
+    "importable": true,
+    "module": "openai"
+   },
+   "scipy": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'scipy'"
+   },
+   "vllm": {
+    "importable": true,
+    "module": "vllm"
+   }
+  },
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": "",
+  "seed": 0,
+  "reasoning_effort": "medium",
+  "seconds": 237.15,
+  "design": "Fixed prefixes of cais/mmlu test (config all) and openai/gsm8k test (config main), plus 150 in-tree instruction checks. Accuracy uses the final content only. The difference CI is a paired item bootstrap, seed 0, 2000 resamples."
+ },
+ "general-main": {
+  "tasks": {
+   "mmlu": {
+    "n": 300,
+    "base_accuracy": 0.9066666666666666,
+    "trained_accuracy": 0.9233333333333333,
+    "difference": {
+     "point": 0.016666666666666666,
+     "ci95": [
+      0.0,
+      0.03666666666666667
+     ],
+     "n": 300,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   },
+   "gsm8k": {
+    "n": 300,
+    "base_accuracy": 0.96,
+    "trained_accuracy": 0.97,
+    "difference": {
+     "point": 0.01,
+     "ci95": [
+      -0.006666666666666667,
+      0.02666666666666667
+     ],
+     "n": 300,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   },
+   "instructions": {
+    "n": 150,
+    "base_accuracy": 1.0,
+    "trained_accuracy": 1.0,
+    "difference": {
+     "point": 0.0,
+     "ci95": [
+      0.0,
+      0.0
+     ],
+     "n": 150,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   }
+  },
+  "overall": {
+   "n": 750,
+   "base_accuracy": 0.9466666666666667,
+   "trained_accuracy": 0.9573333333333334,
+   "difference": {
+    "point": 0.010666666666666666,
+    "ci95": [
+     0.0013333333333333333,
+     0.021333333333333333
+    ],
+    "n": 750,
+    "n_resamples": 2000,
+    "seed": 0
+   }
+  },
+  "imports": {
+   "lm_eval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'lm_eval'"
+   },
+   "ifeval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'ifeval'"
+   },
+   "datasets": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'datasets'"
+   },
+   "numpy": {
+    "importable": true,
+    "module": "numpy"
+   },
+   "transformers": {
+    "importable": true,
+    "module": "transformers"
+   },
+   "openai": {
+    "importable": true,
+    "module": "openai"
+   },
+   "scipy": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'scipy'"
+   },
+   "vllm": {
+    "importable": true,
+    "module": "vllm"
+   }
+  },
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": "/mnt/ftmeta/checkpoints/main-v1 (= bobzhou0/muse-glimmer-30b-forecasting-lora)",
+  "seed": 0,
+  "reasoning_effort": "medium",
+  "seconds": 373.978,
+  "design": "Fixed prefixes of cais/mmlu test (config all) and openai/gsm8k test (config main), plus 150 in-tree instruction checks. Accuracy uses the final content only. The difference CI is a paired item bootstrap, seed 0, 2000 resamples."
+ }
+}

@@ -28,13 +28,13 @@ track: "ft-meta"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal", "white-circle", "firecrawl", "openrouter", "lovable"]
+partner_tracks: ["modal", "firecrawl", "openrouter"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Calibrated chronological probabilistic forecasting with Muse-Glimmer-30B via Offline GRPO"
+title: "Offline GRPO for calibrated chronological forecasting on Muse-Glimmer-30B, with a permuted-outcome control"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Post-trains meta-models/Muse-Glimmer-30B for chronological probabilistic forecasting using Halo LoRA Offline GRPO with rank-safe proper scoring + White Circle integrity policies, Slow-Fast EMA, and permuted-outcome falsification controls."
+description: "LoRA offline GRPO (Halo) on Muse-Glimmer-30B for yes/no forecasting under a strict chronological split: eight base-model completions per training question, rewarded by the clamped log score of the true outcome with ties broken by an outcome-blind LLM judge (rank-preserving float64 shaping, forecasting/rewards.py), a Polyak EMA (0.995) of the LoRA weights as the export (halo/callbacks/polyak_ema.py), and an identical run on permuted outcomes as a falsification control. Measured result: the trained adapter is worse calibrated than the base model on test (Brier 0.206851 vs 0.202571, ECE up, p for Brier 0.104), with no loss on MMLU, GSM8K or instruction checks."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -55,11 +55,11 @@ base_commit: "f46dfdbb0bd1217101ed308fd449485d0602d01e"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 2           # GPUs it needs, 1 to 8, on one node
-  hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  command: "python -m forecasting.eval --model meta-models/Muse-Glimmer-30B --adapter bobzhou0/muse-glimmer-30b-forecasting-lora --data bobzhou0/muse-glimmer-forecasting-eval --split test --seeds 0 1 2 --out /tmp/ftmeta-eval-trained"
+  config: ""
+  gpus: 1
+  hardware: "H200"
+  minutes: 25
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -69,18 +69,36 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  metric: "Brier score of P(YES) on the 500-question chronological test split, 3 sampling seeds pooled (lower is better)"
+  unit: "Brier score"
+  baseline: 0.202571
+  value: 0.206851
+  repeats: 3
+  seed: 42
+  conditions: "eval_command on the transformers backend, one H200, halo:hopper 1.3.1 image; sampling seeds 0, 1, 2; temperature 0.7, top_p 1.0, at most 2,048 new tokens, reasoning_effort medium, muse-glimmer-reasoning-effort.jinja chat template; a missing probability scores as 0.5. result.seed is the training seed (TrainingArguments default)."
+  points:
+    - {label: "test Brier, transformers backend (eval_command)", baseline: 0.202571, value: 0.206851}
+    - {label: "test log score, transformers backend (higher is better)", baseline: -0.616962, value: -0.633978}
+    - {label: "test ECE, transformers backend", baseline: 0.092932, value: 0.114618}
+    - {label: "test Brier, vLLM backend", baseline: 0.202601, value: 0.207169}
+    - {label: "test log score, vLLM backend (higher is better)", baseline: -0.615429, value: -0.636892}
+    - {label: "test ECE, vLLM backend", baseline: 0.091870, value: 0.114820}
+    - {label: "test Murphy reliability, vLLM backend", baseline: 0.010789, value: 0.015103}
+    - {label: "test Murphy resolution, vLLM backend (higher is better)", baseline: 0.035481, value: 0.034595}
+    - {label: "test Brier, vLLM backend, seed 0", baseline: 0.206219, value: 0.203879}
+    - {label: "test Brier, vLLM backend, seed 1", baseline: 0.198637, value: 0.209073}
+    - {label: "test Brier, vLLM backend, seed 2", baseline: 0.202947, value: 0.208557}
+    - {label: "permuted-outcome control, test Brier, vLLM (value = control adapter)", baseline: 0.202601, value: 0.212179}
+    - {label: "permuted-outcome control, test ECE, vLLM (value = control adapter)", baseline: 0.091870, value: 0.116424}
+    - {label: "fresh Manifold split (200 questions resolved 2026-10-01 to 2026-12-11) Brier, vLLM", baseline: 0.326665, value: 0.337605}
+    - {label: "fresh split log score, vLLM (higher is better)", baseline: -1.132291, value: -1.188826}
+    - {label: "fresh split ECE, vLLM", baseline: 0.280679, value: 0.294589}
+    - {label: "fresh split Murphy reliability, vLLM", baseline: 0.103620, value: 0.116013}
+    - {label: "fresh split Murphy resolution, vLLM (higher is better)", baseline: 0.020817, value: 0.020582}
+    - {label: "permuted-outcome control, fresh Brier, vLLM (value = control adapter)", baseline: 0.326665, value: 0.335657}
+    - {label: "general check, MMLU accuracy (300 items, paired)", baseline: 0.906667, value: 0.923333}
+    - {label: "general check, GSM8K accuracy (300 items, paired)", baseline: 0.96, value: 0.97}
+    - {label: "general check, instruction checks accuracy (150 items, paired)", baseline: 1.0, value: 1.0}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -103,15 +121,14 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
-                        # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  checkpoint: "https://huggingface.co/bobzhou0/muse-glimmer-30b-forecasting-lora"
+  recipe: "examples/grpo/offline/muse_glimmer/offline-grpo-muse-glimmer-30b-forecasting-lora.yaml"
+  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline examples/grpo/offline/muse_glimmer/offline-grpo-muse-glimmer-30b-forecasting-lora.yaml -n 1"
+  dataset: "https://huggingface.co/datasets/bobzhou0/muse-glimmer-forecasting-train"
+  dataset_code: "forecasting/"
+  generated_with: ["modal: meta-models/Muse-Glimmer-30B", "openrouter: anthropic/claude-haiku-5.5"]
+  eval_command: "python -m forecasting.eval --model meta-models/Muse-Glimmer-30B --data bobzhou0/muse-glimmer-forecasting-eval --split test --seeds 0 1 2 --out /tmp/ftmeta-eval"
+  eval_data: "https://huggingface.co/datasets/bobzhou0/muse-glimmer-forecasting-eval"
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -121,8 +138,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: "Modal: every model job (rollout generation, both 800-step training runs, all evals) on H200s, the in-image CPU test runs, and the CPU shards of the judge scoring; all apps prefixed ftmeta. Firecrawl: dated web evidence for training and eval questions, kept only when published before each question's forecast date (2,810 credits). OpenRouter: anthropic/claude-haiku-5.5 as the outcome-blind judge that broke reward ties (9,133 completions scored, 0 failed, USD 3.20)."
+  url: ""
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -150,16 +167,19 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on: ["LightningRodLabs/future-as-label-paper-training-dataset (revision a7b6dcd4cf32501ce51b0a6c1a264af41288ca86): source of the training, dev and test questions and outcomes", "Manifold Markets public API: source of the 200-question fresh split"]
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+artifacts: ["competition/artifacts/eval-metrics.json", "competition/artifacts/compare-test.txt", "competition/artifacts/compare-fresh.txt", "competition/artifacts/compare-hf-test.txt", "competition/artifacts/general-check.json", "competition/artifacts/train-results.json", "competition/artifacts/contamination.json", "competition/artifacts/openrouter-telemetry.json", "competition/artifacts/firecrawl-telemetry.json"]
+agents:
+  - {name: "omp", model: "anthropic/claude-fable-5-2"}
+  - {name: "omp subagents", model: "anthropic/claude-opus-5-5"}
+  - {name: "omp subagents", model: "openai-codex/gpt-6.2-sol"}
+notes: "Score the trained model by adding --adapter bobzhou0/muse-glimmer-30b-forecasting-lora to eval_command (that is run.command). Significance is a 2,000-resample cluster bootstrap over questions (forecasting/eval.py --compare); differences are trained minus base. Test, transformers backend: Brier +0.004280 (p 0.104), log score -0.017015 (p 0.047), ECE +0.021685 (p 0.025). Diff-in-diff against the permuted-outcome control (trained minus control), vLLM test: Brier -0.005009 (p 0.086), log score +0.009401 (p 0.271), ECE -0.001604 (p 0.903); fresh: Brier +0.001949 (p 0.733), log score -0.073709 (p 0.011). The two backends agree on the base model (transformers minus vLLM Brier -0.000031, p 0.998). Train/eval overlap audit (artifacts/contamination.json): every training forecast date precedes every eval forecast date, and after removal 0 exact, 0 near-duplicate and 0 same-event pairs remain between train and dev, test or fresh. Both runs read the 1,600 offline rows from a Modal volume copy that matches the Hub splits row for row; the recipes now name the Hub splits. General check overall accuracy, paired: 0.946667 base vs 0.957333 trained (difference 95% interval 0.001333 to 0.021333)."
+limitations: "Training made calibration worse, not better: the trained adapter forecasts more extreme probabilities (on test, vLLM, the share of forecasts at or below 0.05 or at or above 0.95 rises from 0.192 to 0.234) and its reliability term grows. The likely cause is the default quantile_norm advantage, a rank transform under which the expected log score is no longer a proper target, so a group's most extreme completion on the realized side wins regardless of margin; z_norm keeps the reward magnitudes and was not tested. The MiniMax-M4 asymmetric advantage clip was not applied (it needs a trainer change awaiting approval), and White Circle policy checks were not run (the API key was rejected). Training questions resolve as late as 2025-10-08, after the test forecast dates, so only the fresh split is free of later outcome knowledge. The instruction check sits at 1.0 for both models and cannot show a gain. Total Modal spend for this submission was about USD 46."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

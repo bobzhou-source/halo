@@ -66,8 +66,9 @@ tags: [forecasting, calibration, offline-grpo, halo-competition]
 
 - `questions` config: training questions from `{source}` (revision `{source_revision}`) with pre-due-date evidence.
 - `offline` config, `main` split: Halo offline GRPO rows (`prompt`, `completions`, `rewards`, `reasoning_effort`),
-  eight `{base}` completions per question scored by the clamped log score of the true outcome, ties ranked by the
-  integrity terms.
+  eight `{base}` completions per question scored by the clamped log score of the true outcome, ties ranked by an LLM
+  judge (`anthropic/claude-haiku-5.5` via OpenRouter, outcome hidden) grading the reasoning for grounding in the
+  evidence, base rates, coherence and consistency with the stated probability.
 - `offline` config, `permuted` split: the same completions scored against outcomes permuted across questions, the
   falsification control.
 
