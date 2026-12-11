@@ -42,8 +42,8 @@ warmup_steps: 20
 adam_beta1: 0.80
 adam_epsilon: 1.0e-5
 
-# --- Sequence lengths (32-item pilot: prompt max 842, completion max 1818) ---
-max_prompt_length: 1024
+# --- Sequence lengths (train rollouts: prompt max 1,188 tokens; completions sampled at max 2,048) ---
+max_prompt_length: 1280
 max_completion_length: 2048
 
 # --- Output ---

@@ -24,6 +24,9 @@ from forecasting.scoring import extract_probability, paper_log_reward
 TIE_DELTA = 1e-3
 # Secondary score of a completion no term scored: the midpoint, so shaping neither rewards nor penalizes it.
 NEUTRAL_SECONDARY = 0.5
+# Secondaries are compared at this many decimals: judge arithmetic leaves float noise (0.5199999999999999 vs 0.52)
+# that no shaped reward can order, and no rubric resolves finer.
+SECONDARY_DECIMALS = 6
 
 
 def _as_float(value: object, *, what: str) -> float:
@@ -88,7 +91,7 @@ def lexicographic_rewards(primary: list[float], secondary: list[float]) -> list[
     if not primary:
         return []
     primaries = [_as_float(value, what="primary reward") for value in primary]
-    secondaries = [_secondary(value) for value in secondary]
+    secondaries = [round(_secondary(value), SECONDARY_DECIMALS) for value in secondary]
     delta = _delta_for(primaries)
     shaped = _shape(primaries, secondaries, delta)
     # Rounding can eat a gap only near the float64 spacing. Shrink within the same bound.

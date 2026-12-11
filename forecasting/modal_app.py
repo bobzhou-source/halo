@@ -229,7 +229,7 @@ def run_training(
         "log": parsed,
         "lora": lora,
     }
-    record = Path(VOLUME_MOUNT) / "logs" / "train-result.json"
+    record = Path(output_dir) / "train-result.json"
     record.write_text(json.dumps(result) + "\n", encoding="utf-8")
     volume.commit()
     if completed.returncode != 0:

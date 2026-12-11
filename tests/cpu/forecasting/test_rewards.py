@@ -80,6 +80,12 @@ def test_a_tiny_primary_gap_survives_the_worst_secondary():
     assert shaped[2] > shaped[0] > shaped[1]
 
 
+def test_secondaries_equal_up_to_float_noise_tie_instead_of_failing():
+    primary = [-0.7, -0.7, -0.5]
+    shaped = lexicographic_rewards(primary, [0.5199999999999999, 0.52, 0.0])
+    assert shaped[0] == shaped[1] < shaped[2]
+
+
 def test_malformed_ties_are_ordered_by_the_secondary_on_a_fixed_scale():
     assert TIE_DELTA >= 1e-4
     primary = [MALFORMED_LOG_REWARD, MALFORMED_LOG_REWARD, MALFORMED_LOG_REWARD, MALFORMED_LOG_REWARD]
