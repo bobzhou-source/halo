@@ -1,18 +1,14 @@
 """One-command forecast eval, and the cluster-bootstrap comparison of two result files.
 
-``python forecasting/eval.py --model meta-models/Muse-Glimmer-30B --data DATA --split test --seeds 0 1 2 --out DIR``
-
-starts vLLM, draws one completion per item per seed, and writes metrics plus per-item predictions.
-``--compare base.json trained.json [--control control.json]`` prints paired cluster-bootstrap diffs.
-The output directory must sit outside this repo. No extra packages are installed: scoring is already
-in the checkout and vLLM is already in the image.
+``python -m forecasting.eval --data DATA --split test --seeds 0 1 2 --out DIR [--adapter A]`` samples one completion
+per item per seed on vLLM, or on transformers where vLLM is absent, and writes metrics plus predictions outside the
+repo. ``--compare base.json trained.json [--control control.json]`` prints paired cluster-bootstrap diffs.
 """
 
 from __future__ import annotations
 
 import argparse
-import functools
-import importlib
+import importlib.util
 import json
 import logging
 import os
@@ -24,39 +20,17 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from forecasting import generate, prompts, scoring
+
 logger = logging.getLogger(__name__)
 
 _METRICS = ("brier", "log_score", "ece", "reliability", "resolution", "uncertainty")
 
 
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
-def _ensure_root() -> Path:
-    root = _repo_root()
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    return root
-
-
-_ROOT = _ensure_root()
-
-
-@functools.cache
-def _generate() -> Any:
-    return importlib.import_module("forecasting.generate")
-
-
-@functools.cache
-def _scoring() -> Any:
-    return importlib.import_module("forecasting.scoring")
-
-
 def reject_repo_output(path: Path) -> None:
     """Refuse an output directory inside the checkout. Metrics belong next to the run, not the code."""
     resolved = path.resolve()
-    root = _ROOT.resolve()
+    root = generate.REPO_ROOT.resolve()
     if resolved == root or root in resolved.parents:
         raise SystemExit(f"--out {path} is inside the repo; write it outside the checkout")
 
@@ -68,7 +42,6 @@ def load_forecast_rows(source: str, split: str, limit: int = 0) -> list[dict[str
         rows = rows[:limit]
     if not rows:
         raise ValueError(f"no rows in {source!r} for split {split!r}")
-    generate = _generate()
     checked = []
     for row in rows:
         if not isinstance(row.get("id"), str) or not row["id"]:
@@ -82,25 +55,20 @@ def load_forecast_rows(source: str, split: str, limit: int = 0) -> list[dict[str
 def _load_table(source: str, split: str) -> list[dict[str, Any]]:
     path = Path(source)
     if path.exists():
-        return _generate().select_split(_generate().read_jsonl(path), split)
-    return _load_hub(source, split)
+        return generate.select_split(generate.read_jsonl(path), split)
+    return load_hub(source, split)
 
 
-def _load_hub(spec: str, split: str) -> list[dict[str, Any]]:
+def load_hub(spec: str, split: str) -> list[dict[str, Any]]:
+    """Rows of a Hub dataset given as ``repo`` or ``repo:config``, through ``datasets`` or the datasets-server API."""
     repo, separator, config = spec.partition(":")
     if not separator:
         config = ""
     try:
-        datasets = importlib.import_module("datasets")
+        import datasets  # noqa: PLC0415  (absent from the vLLM image)
     except ImportError:
-        datasets = None
-    if datasets is not None:
-        if config:
-            loaded = datasets.load_dataset(repo, config, split=split)
-        else:
-            loaded = datasets.load_dataset(repo, split=split)
-        return [dict(row) for row in loaded]
-    return _load_datasets_server(repo, config, split)
+        return _load_datasets_server(repo, config, split)
+    return [dict(row) for row in datasets.load_dataset(repo, config or None, split=split)]
 
 
 def _load_datasets_server(dataset: str, config: str, split: str) -> list[dict[str, Any]]:
@@ -163,7 +131,6 @@ def score_predictions(predictions: list[dict[str, Any]]) -> dict[str, Any]:
     """Brier, log score, ECE, Murphy, and the malformed rate. Missing probabilities score as 0.5."""
     if not predictions:
         raise ValueError("no predictions to score")
-    scoring = _scoring()
     probabilities = [row["probability"] for row in predictions]
     outcomes = [row["label"] for row in predictions]
     murphy = scoring.murphy_decomposition(probabilities, outcomes)
@@ -216,7 +183,6 @@ def compare_results(
             raise ValueError("control predictions do not have the same ids and seeds as base")
         if [row["label"] for row in base] != [row["label"] for row in control]:
             raise ValueError("control labels do not match base")
-    scoring = _scoring()
     resamples = scoring.N_BOOTSTRAP if n_resamples is None else n_resamples
     ids = [row["id"] for row in base]
     outcomes = [row["label"] for row in base]
@@ -224,7 +190,7 @@ def compare_results(
     trained_p = [row["probability"] for row in trained]
     control_p = [row["probability"] for row in control] if control is not None else None
     paired = {
-        metric: _boot_dict(_paired(scoring, metric, base_p, trained_p, outcomes, ids, resamples, rng_seed))
+        metric: _boot_dict(_paired(metric, base_p, trained_p, outcomes, ids, resamples, rng_seed))
         for metric in _METRICS
     }
     paired["malformed_rate"] = {
@@ -254,9 +220,7 @@ def compare_results(
     return report
 
 
-def _paired(
-    scoring: Any, metric: str, base: list, trained: list, outcomes: list, ids: list, n_resamples: int, rng_seed: int
-) -> Any:
+def _paired(metric: str, base: list, trained: list, outcomes: list, ids: list, n_resamples: int, rng_seed: int) -> Any:
     return scoring.paired_cluster_bootstrap(
         base, trained, outcomes, ids, metric=metric, n_resamples=n_resamples, rng_seed=rng_seed
     )
@@ -295,27 +259,27 @@ def _format_block(title: str, block: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def run_eval(args: argparse.Namespace) -> dict[str, Any]:
-    """Start vLLM, sample one completion per item per seed, score, and write the output directory."""
-    generate = _generate()
-    rows = load_forecast_rows(args.data, args.split, args.limit)
-    builder, used_throwaway = generate.message_builder(args.allow_throwaway_prompt)
-    effort = args.reasoning_effort or generate.default_reasoning_effort()
-    prepared = []
-    for row in rows:
-        messages = generate.validate_messages(builder(row), row["id"])
-        prepared.append((row, messages))
-    template = args.template or (_ROOT / generate.CHAT_TEMPLATE)
-    tokenizer = generate.load_tokenizer(args.model, args.revision, template)
-    if not args.skip_template_check:
-        generate.render_probe(tokenizer)
-    longest = max(generate.count_prompt_tokens(tokenizer, messages, effort) for _, messages in prepared)
-    adapter = generate.resolve_adapter(args.adapter) if args.adapter else ""
-    request_model = args.lora_name if adapter else args.served_model_name
+def resolve_backend(requested: str) -> str:
+    """``vllm`` or ``hf``. ``auto`` takes vLLM where it is installed."""
+    if requested != "auto":
+        return requested
+    return "vllm" if importlib.util.find_spec("vllm") is not None else "hf"
+
+
+def _sample_vllm(
+    args: argparse.Namespace,
+    prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]],
+    tokenizer: Any,
+    adapter: str,
+    request_model: str,
+) -> dict[str, dict[str, Any]]:
+    longest = max(
+        len(generate.prompt_token_ids(tokenizer, messages, args.reasoning_effort)) for _, messages in prepared
+    )
     command = generate.build_serve_command(
         model=args.model,
         revision=args.revision,
-        template=str(template),
+        template=str(args.template),
         served_model_name=args.served_model_name,
         port=args.port,
         max_model_len=generate.context_length(longest, args.max_tokens),
@@ -324,19 +288,17 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
         adapter=adapter,
         lora_name=args.lora_name,
     )
-    jobs = []
-    for seed in args.seeds:
-        for row, messages in prepared:
-            jobs.append(
-                {
-                    "key": f"{row['id']}\n{seed}",
-                    "messages": messages,
-                    "model": request_model,
-                    "seed": generate.request_seed(row["id"], 0, seed, per_sample=False),
-                }
-            )
+    jobs = [
+        {
+            "key": f"{row['id']}\n{seed}",
+            "messages": messages,
+            "model": request_model,
+            "seed": generate.request_seed(row["id"], 0, seed, per_sample=False),
+        }
+        for seed in args.seeds
+        for row, messages in prepared
+    ]
     log_path = args.out / "vllm.log"
-    started = time.monotonic()
     with generate.VllmServer(command, port=args.port, log_path=log_path, boot_timeout=args.boot_timeout) as server:
         results, errors = generate.complete_jobs(
             server.base_url,
@@ -346,12 +308,56 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
             temperature=args.temperature,
             top_p=args.top_p,
             max_tokens=args.max_tokens,
-            reasoning_effort=effort,
+            reasoning_effort=args.reasoning_effort,
             timeout=args.request_timeout,
         )
     if errors or len(results) != len(jobs):
         raise RuntimeError(f"eval incomplete ({len(results)}/{len(jobs)}). errors:\n" + "\n".join(errors[:12]))
-    scoring = _scoring()
+    return results
+
+
+def _sample_hf(
+    args: argparse.Namespace,
+    prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]],
+    tokenizer: Any,
+    adapter: str,
+) -> dict[str, dict[str, Any]]:
+    from forecasting import hf_backend  # noqa: PLC0415  (torch and peft live only in the training images)
+
+    model = hf_backend.load_model(args.model, args.revision, adapter)
+    prompt_ids = [generate.prompt_token_ids(tokenizer, messages, args.reasoning_effort) for _, messages in prepared]
+    results = {}
+    for seed in args.seeds:
+        records = hf_backend.sample(
+            model,
+            tokenizer,
+            prompt_ids,
+            seed=seed,
+            batch_size=args.batch_size,
+            temperature=args.temperature,
+            top_p=args.top_p,
+            max_tokens=args.max_tokens,
+        )
+        for (row, _messages), record in zip(prepared, records, strict=True):
+            results[f"{row['id']}\n{seed}"] = record
+    return results
+
+
+def run_eval(args: argparse.Namespace) -> dict[str, Any]:
+    """Sample one completion per item per seed, score, and write the output directory."""
+    rows = load_forecast_rows(args.data, args.split, args.limit)
+    prepared = [(row, generate.validate_messages(prompts.build_messages(row), row["id"])) for row in rows]
+    tokenizer = generate.load_tokenizer(args.model, args.revision, args.template)
+    if not args.skip_template_check:
+        generate.render_probe(tokenizer)
+    adapter = generate.resolve_adapter(args.adapter) if args.adapter else ""
+    request_model = args.lora_name if adapter else args.served_model_name
+    backend = resolve_backend(args.backend)
+    started = time.monotonic()
+    if backend == "vllm":
+        results = _sample_vllm(args, prepared, tokenizer, adapter, request_model)
+    else:
+        results = _sample_hf(args, prepared, tokenizer, adapter)
     predictions = []
     for seed in args.seeds:
         for row, _messages in prepared:
@@ -377,11 +383,11 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
         "model": args.model,
         "revision": args.revision,
         "adapter": adapter,
+        "backend": backend,
         "data": args.data,
         "split": args.split,
         "seeds": list(args.seeds),
-        "reasoning_effort": effort,
-        "throwaway_prompt": used_throwaway,
+        "reasoning_effort": args.reasoning_effort,
         "temperature": args.temperature,
         "top_p": args.top_p,
         "max_tokens": args.max_tokens,
@@ -398,7 +404,6 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """The eval command, or ``--compare`` of two metrics files."""
-    generate = _generate()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=generate.MODEL_ID)
     parser.add_argument("--adapter", default="")
@@ -412,13 +417,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-tokens", type=int, default=generate.DEFAULT_MAX_TOKENS)
     parser.add_argument("--temperature", type=float, default=generate.DEFAULT_TEMPERATURE)
     parser.add_argument("--top-p", type=float, default=generate.DEFAULT_TOP_P)
+    parser.add_argument("--backend", choices=("auto", "vllm", "hf"), default="auto")
+    parser.add_argument("--batch-size", type=int, default=128, help="hf backend: prompts per generate call")
     parser.add_argument("--workers", type=int, default=128)
     parser.add_argument("--revision", default=generate.MODEL_REVISION)
-    parser.add_argument("--template", type=Path)
+    parser.add_argument("--template", type=Path, default=generate.CHAT_TEMPLATE)
     parser.add_argument("--served-model-name", default=generate.MODEL_ID)
     parser.add_argument("--lora-name", default=generate.LORA_NAME)
-    parser.add_argument("--reasoning-effort", default="")
-    parser.add_argument("--allow-throwaway-prompt", action="store_true")
+    parser.add_argument("--reasoning-effort", default=prompts.REASONING_EFFORT)
     parser.add_argument("--skip-template-check", action="store_true")
     parser.add_argument("--max-num-seqs", type=int, default=128)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
@@ -440,6 +446,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--data and --out are required unless --compare is set")
     if any(seed < 0 for seed in args.seeds):
         parser.error("--seeds must be >= 0")
+    if args.batch_size < 1:
+        parser.error("--batch-size must be >= 1")
     reject_repo_output(args.out)
     return args
 

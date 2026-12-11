@@ -1,15 +1,13 @@
 """General-capability sanity check for the base model and an optional LoRA adapter.
 
-Same vLLM path as forecasting eval: reasoning stays in reasoning_content, and the checkers
-read only the final content. MMLU and GSM8K use a fixed prefix of the canonical test order.
-The instruction set is 150 prompts with checkers implemented here, so the image needs no
-lm_eval install. ``--probe-only`` records whether lm_eval and an IFEval checker module import.
+Same vLLM path as the forecasting eval; the checkers read only the final content. MMLU and GSM8K use a fixed prefix
+of the canonical test order, and the 150 instruction prompts are checked here, so the image needs no lm_eval.
+``python -m forecasting.general_check --probe-only`` records whether lm_eval and an IFEval checker module import.
 """
 
 from __future__ import annotations
 
 import argparse
-import functools
 import importlib
 import json
 import logging
@@ -19,6 +17,9 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from forecasting import generate, prompts
+from forecasting.eval import load_hub, reject_repo_output
 
 logger = logging.getLogger(__name__)
 
@@ -52,30 +53,6 @@ _PROBE_MODULES = {
     "scipy": ("scipy",),
     "vllm": ("vllm",),
 }
-
-
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
-def _ensure_root() -> Path:
-    root = _repo_root()
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    return root
-
-
-_ROOT = _ensure_root()
-
-
-@functools.cache
-def _generate() -> Any:
-    return importlib.import_module("forecasting.generate")
-
-
-@functools.cache
-def _eval() -> Any:
-    return importlib.import_module("forecasting.eval")
 
 
 def probe_imports() -> dict[str, Any]:
@@ -330,16 +307,14 @@ def run_check(args: argparse.Namespace) -> dict[str, Any]:
             args.out.mkdir(parents=True, exist_ok=True)
             (args.out / "imports.json").write_text(json.dumps(imports, indent=2) + "\n", encoding="utf-8")
         return {"imports": imports}
-    _eval().reject_repo_output(args.out)
+    reject_repo_output(args.out)
     tasks = _load_tasks(args)
-    generate = _generate()
-    effort = args.reasoning_effort or generate.default_reasoning_effort()
-    template = args.template or (_ROOT / generate.CHAT_TEMPLATE)
-    tokenizer = generate.load_tokenizer(args.model, args.revision, template)
+    effort = args.reasoning_effort
+    tokenizer = generate.load_tokenizer(args.model, args.revision, args.template)
     if not args.skip_template_check:
         generate.render_probe(tokenizer)
     jobs = _jobs(tasks, args.seed, args.served_model_name)
-    longest = max(generate.count_prompt_tokens(tokenizer, job["messages"], effort) for job in jobs)
+    longest = max(len(generate.prompt_token_ids(tokenizer, job["messages"], effort)) for job in jobs)
     adapter = generate.resolve_adapter(args.adapter) if args.adapter else ""
     if adapter:
         for job in list(jobs):
@@ -350,7 +325,7 @@ def run_check(args: argparse.Namespace) -> dict[str, Any]:
     command = generate.build_serve_command(
         model=args.model,
         revision=args.revision,
-        template=str(template),
+        template=str(args.template),
         served_model_name=args.served_model_name,
         port=args.port,
         max_model_len=generate.context_length(longest, args.max_tokens),
@@ -404,8 +379,8 @@ def run_check(args: argparse.Namespace) -> dict[str, Any]:
 def _load_tasks(args: argparse.Namespace) -> dict[str, list[dict[str, Any]]]:
     cache = args.cache or (args.out / "cache")
     cache.mkdir(parents=True, exist_ok=True)
-    mmlu = _cached(cache / "mmlu.json", lambda: _eval()._load_hub("cais/mmlu:all", "test"))[: args.mmlu]
-    gsm = _cached(cache / "gsm8k.json", lambda: _eval()._load_hub("openai/gsm8k:main", "test"))[: args.gsm8k]
+    mmlu = _cached(cache / "mmlu.json", lambda: load_hub("cais/mmlu:all", "test"))[: args.mmlu]
+    gsm = _cached(cache / "gsm8k.json", lambda: load_hub("openai/gsm8k:main", "test"))[: args.gsm8k]
     instructions = instruction_items()[: args.instructions]
     if not mmlu or not gsm or not instructions:
         raise ValueError("a general-check subset came back empty")
@@ -541,7 +516,6 @@ def _pair(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """CLI for the capability check or the import probe."""
-    generate = _generate()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--probe-only", action="store_true")
     parser.add_argument("--model", default=generate.MODEL_ID)
@@ -557,10 +531,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--top-p", type=float, default=generate.DEFAULT_TOP_P)
     parser.add_argument("--workers", type=int, default=128)
     parser.add_argument("--revision", default=generate.MODEL_REVISION)
-    parser.add_argument("--template", type=Path)
+    parser.add_argument("--template", type=Path, default=generate.CHAT_TEMPLATE)
     parser.add_argument("--served-model-name", default=generate.MODEL_ID)
     parser.add_argument("--lora-name", default=generate.LORA_NAME)
-    parser.add_argument("--reasoning-effort", default="")
+    parser.add_argument("--reasoning-effort", default=prompts.REASONING_EFFORT)
     parser.add_argument("--skip-template-check", action="store_true")
     parser.add_argument("--max-num-seqs", type=int, default=128)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
@@ -572,7 +546,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if not args.probe_only and args.out is None:
         parser.error("--out is required unless --probe-only")
     if args.out is not None and not args.probe_only:
-        _eval().reject_repo_output(args.out)
+        reject_repo_output(args.out)
     return args
 
 

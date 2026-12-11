@@ -1,17 +1,11 @@
-"""Modal apps for Muse Glimmer forecasting.
-
-``ftmeta`` prefetches, generates, and evaluates on the vLLM image.
-``ftmeta-train`` runs LoRA offline GRPO on the Hopper image (one H200).
-``ftmeta-train-b200`` is the same train on the Blackwell image (one B200).
-
-The vLLM image keeps its own ``PYTHONPATH`` so Halo's sitecustomize loads.
-The training images copy this checkout to ``/workspace`` and install it editable,
-so ``halo`` is this tree and not the copy baked into the image.
+"""Modal apps for Muse Glimmer forecasting: ``ftmeta`` prefetches, generates, and evaluates on the vLLM image;
+``ftmeta-train`` trains LoRA offline GRPO on one H200 and runs the transformers eval on two (Hopper image);
+``ftmeta-train-b200`` trains on one B200. The training images install this checkout editable at ``/workspace``, so
+``halo`` is this tree; the vLLM image keeps its own ``PYTHONPATH`` and Halo's patches, and only mounts the checkout.
 """
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import subprocess
@@ -21,6 +15,8 @@ import time
 from pathlib import Path
 
 import modal
+
+from forecasting.train_log import classify_lora_names, lora_tensor_names, parse_train_log, redact
 
 APP_NAME = "ftmeta"
 VOLUME_NAME = "ftmeta"
@@ -73,11 +69,12 @@ def _image(reference: str, *, install_checkout: bool) -> modal.Image:
         .add_local_dir(str(REPO), remote_path="/workspace", copy=install_checkout, ignore=_ignore_worktree)
     )
     if install_checkout:
-        image = image.run_commands(
+        return image.run_commands(
             "python3 -m pip install --no-cache-dir 'hatchling>=1.27.0' 'editables>=0.3'",
             "python3 -m pip install --no-deps --no-build-isolation -e /workspace",
         )
-    return image
+    # This entry module imports the package; /workspace stays off the image's PYTHONPATH, which carries vLLM patches.
+    return image.add_local_python_source("forecasting")
 
 
 vllm_image = _image(VLLM_REFERENCE, install_checkout=False)
@@ -107,12 +104,6 @@ def _read_json(path: Path) -> dict:
     return payload
 
 
-def _tools():
-    if "/workspace" not in sys.path:
-        sys.path.insert(0, "/workspace")
-    return importlib.import_module("forecasting.generate")
-
-
 def _sample_memory(stop: threading.Event, samples: list[int]) -> None:
     while not stop.wait(2):
         completed = subprocess.run(
@@ -130,7 +121,7 @@ def _sample_memory(stop: threading.Event, samples: list[int]) -> None:
 
 
 def _assert_checkout() -> str:
-    code = "import inspect, importlib\nhalo = importlib.import_module('halo')\nprint(inspect.getfile(halo))\n"
+    code = "import inspect\nimport halo\nprint(inspect.getfile(halo))\n"
     completed = subprocess.run(
         [sys.executable, "-c", code], cwd="/workspace", capture_output=True, text=True, check=False
     )
@@ -191,7 +182,8 @@ def run_training(
         updates["num_train_epochs"] = num_train_epochs
     argv = [
         sys.executable,
-        "/workspace/forecasting/generate.py",
+        "-m",
+        "forecasting.generate",
         "--overlay-recipe",
         str(source),
         "--overlay-out",
@@ -219,14 +211,13 @@ def run_training(
     elapsed = time.monotonic() - started
     stop.set()
     sampler.join(timeout=5)
-    tools = _tools()
     log_path = Path(output_dir) / "log" / "run.log"
     log_text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
-    parsed = tools.parse_train_log(log_text)
+    parsed = parse_train_log(log_text)
     checkpoint = _latest_checkpoint(Path(output_dir))
     lora = None
     if checkpoint is not None:
-        lora = tools.classify_lora_names(tools.lora_tensor_names(checkpoint))
+        lora = classify_lora_names(lora_tensor_names(checkpoint))
         lora["checkpoint"] = str(checkpoint)
     result = {
         "returncode": completed.returncode,
@@ -242,7 +233,7 @@ def run_training(
     record.write_text(json.dumps(result) + "\n", encoding="utf-8")
     volume.commit()
     if completed.returncode != 0:
-        tail = tools.redact("\n".join(log_text.splitlines()[-40:]))
+        tail = redact("\n".join(log_text.splitlines()[-40:]))
         raise RuntimeError(f"halo launch exited {completed.returncode}\n{tail}")
     if lora is None and save_steps > 0:
         raise RuntimeError(f"training finished but {output_dir} has no checkpoint")
@@ -266,13 +257,14 @@ def prefetch() -> dict:
     """Download the checkpoint onto the volume and record which eval libraries the image has."""
     _prepare()
     logs = Path(VOLUME_MOUNT) / "logs"
-    _run([sys.executable, "/workspace/forecasting/general_check.py", "--probe-only", "--out", str(logs)])
+    _run([sys.executable, "-m", "forecasting.general_check", "--probe-only", "--out", str(logs)])
     volume.commit()
     stats = logs / "prefetch.json"
     _run(
         [
             sys.executable,
-            "/workspace/forecasting/generate.py",
+            "-m",
+            "forecasting.generate",
             "--prefetch-only",
             "--stats",
             str(stats),
@@ -301,7 +293,7 @@ def probe() -> dict:
     """Import-check lm_eval, IFEval, and the libraries the eval scripts use. No GPU."""
     _prepare()
     out = Path(VOLUME_MOUNT) / "logs"
-    _run([sys.executable, "/workspace/forecasting/general_check.py", "--probe-only", "--out", str(out)])
+    _run([sys.executable, "-m", "forecasting.general_check", "--probe-only", "--out", str(out)])
     volume.commit()
     path = out / "imports.json"
     if path.exists():
@@ -332,7 +324,6 @@ def generate(
     max_tokens: int = 8192,
     max_generation_seconds: int = 2400,
     adapter: str = "",
-    allow_throwaway: bool = False,
     resume: bool = True,
 ) -> dict:
     """Sample G completions per item on one H200 and write the rollout schema."""
@@ -340,7 +331,8 @@ def generate(
     stats = stats_path or str(Path(out_path).with_suffix(".stats.json"))
     argv = [
         sys.executable,
-        "/workspace/forecasting/generate.py",
+        "-m",
+        "forecasting.generate",
         "--data",
         data_path,
         "--out",
@@ -362,8 +354,6 @@ def generate(
         argv.extend(["--train-out", train_out_path])
     if adapter:
         argv.extend(["--adapter", adapter])
-    if allow_throwaway:
-        argv.append("--allow-throwaway-prompt")
     if not resume:
         argv.append("--no-resume")
     try:
@@ -371,6 +361,50 @@ def generate(
     finally:
         volume.commit()
     return _read_json(Path(stats))
+
+
+def _evaluate(
+    backend: str,
+    *,
+    data_path: str,
+    out_path: str,
+    seeds: str,
+    split: str,
+    adapter: str,
+    limit: int,
+    max_tokens: int,
+    batch_size: int = 0,
+) -> dict:
+    _prepare()
+    argv = [
+        sys.executable,
+        "-m",
+        "forecasting.eval",
+        "--backend",
+        backend,
+        "--data",
+        data_path,
+        "--split",
+        split,
+        "--seeds",
+        *[part.strip() for part in seeds.split(",") if part.strip()],
+        "--out",
+        out_path,
+        "--limit",
+        str(limit),
+    ]
+    if adapter:
+        argv.extend(["--adapter", adapter])
+    if max_tokens > 0:
+        argv.extend(["--max-tokens", str(max_tokens)])
+    if batch_size > 0:
+        argv.extend(["--batch-size", str(batch_size)])
+    try:
+        _run(argv)
+    finally:
+        volume.commit()
+    metrics = _read_json(Path(out_path) / "metrics.json")
+    return {key: value for key, value in metrics.items() if key != "predictions"}
 
 
 @app.function(
@@ -391,38 +425,52 @@ def evaluate(
     adapter: str = "",
     limit: int = 0,
     max_tokens: int = 0,
-    allow_throwaway: bool = False,
 ) -> dict:
-    """Run ``python forecasting/eval.py`` on one H200. ``out_path`` is on the volume, outside the repo."""
-    _prepare()
-    argv = [
-        sys.executable,
-        "/workspace/forecasting/eval.py",
-        "--model",
-        "meta-models/Muse-Glimmer-30B",
-        "--data",
-        data_path,
-        "--split",
-        split,
-        "--seeds",
-        *[part.strip() for part in seeds.split(",") if part.strip()],
-        "--out",
-        out_path,
-        "--limit",
-        str(limit),
-    ]
-    if adapter:
-        argv.extend(["--adapter", adapter])
-    if max_tokens > 0:
-        argv.extend(["--max-tokens", str(max_tokens)])
-    if allow_throwaway:
-        argv.append("--allow-throwaway-prompt")
-    try:
-        _run(argv)
-    finally:
-        volume.commit()
-    metrics = _read_json(Path(out_path) / "metrics.json")
-    return {key: value for key, value in metrics.items() if key != "predictions"}
+    """``python -m forecasting.eval`` on vLLM and one H200. ``out_path`` is on the volume, outside the repo."""
+    return _evaluate(
+        "vllm",
+        data_path=data_path,
+        out_path=out_path,
+        seeds=seeds,
+        split=split,
+        adapter=adapter,
+        limit=limit,
+        max_tokens=max_tokens,
+    )
+
+
+@train_app.function(
+    image=hopper_image,
+    gpu="H200:2",
+    timeout=7200,
+    volumes=VOLUMES,
+    secrets=[secret],
+    retries=0,
+    max_containers=1,
+    scaledown_window=5,
+)
+def evaluate_hf(
+    data_path: str,
+    out_path: str,
+    seeds: str = "0,1,2",
+    split: str = "test",
+    adapter: str = "",
+    limit: int = 0,
+    max_tokens: int = 0,
+    batch_size: int = 0,
+) -> dict:
+    """The same eval on transformers (``--backend hf``) and two H200s of the Hopper image, which has no vLLM."""
+    return _evaluate(
+        "hf",
+        data_path=data_path,
+        out_path=out_path,
+        seeds=seeds,
+        split=split,
+        adapter=adapter,
+        limit=limit,
+        max_tokens=max_tokens,
+        batch_size=batch_size,
+    )
 
 
 @app.function(
@@ -446,7 +494,8 @@ def general_check(
     _prepare()
     argv = [
         sys.executable,
-        "/workspace/forecasting/general_check.py",
+        "-m",
+        "forecasting.general_check",
         "--out",
         out_path,
         "--mmlu",

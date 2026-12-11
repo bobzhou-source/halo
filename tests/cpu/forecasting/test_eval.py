@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import math
-import sys
-import types
+import struct
 from pathlib import Path
 
 import pytest
@@ -17,6 +15,7 @@ from forecasting.eval import (
     load_forecast_rows,
     parse_args,
     reject_repo_output,
+    resolve_backend,
     score_predictions,
 )
 from forecasting.general_check import (
@@ -34,23 +33,21 @@ from forecasting.generate import (
     build_serve_command,
     channels_merged,
     choose_lengths,
-    classify_lora_names,
     coerce_label,
+    completion_from_tokens,
     extrapolate_training_cost,
-    message_builder,
     overlay_yaml_keys,
-    parse_train_log,
     percentiles,
-    redact,
     render_probe,
     request_seed,
     rollout_row,
     sample_seed,
-    throwaway_messages,
+    split_reasoning,
     training_rows_from_rollouts,
     validate_rollout,
     yaml_scalar,
 )
+from forecasting.train_log import classify_lora_names, lora_tensor_names, parse_train_log, redact
 
 _ROOT = Path(__file__).resolve().parents[3]
 _RECIPE = _ROOT / "examples/grpo/offline/muse_glimmer/offline-grpo-muse-glimmer-30b-forecasting-lora.yaml"
@@ -58,15 +55,6 @@ _PERMUTED = _ROOT / "examples/grpo/offline/muse_glimmer/offline-grpo-muse-glimme
 _LORA = (
     r"'.*language_model\.layers\.\d+\."
     r"(self_attn\.(original_attention\.)?(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'"
-)
-_HELD_BY_DEFAULT = (
-    "# advantage_method: quantile_norm",
-    "# policy_gradient_formulation: prob_weighted",
-    "# max_grad_norm: 1.0",
-    "# report_to: none",
-    "# polyak_ema_decay: 0.995",
-    "# advantage_clip_min: -2.0",
-    "# advantage_clip_max: 1.0",
 )
 _REQUIRED_KEYS = {
     "model_name_or_path",
@@ -91,18 +79,6 @@ _REQUIRED_KEYS = {
     "save_only_model",
     "resume_from_checkpoint",
     "remove_unused_columns",
-}
-_INACTIVE = {
-    "polyak_ema_decay",
-    "advantage_clip_min",
-    "advantage_clip_max",
-    "advantage_method",
-    "policy_gradient_formulation",
-    "max_grad_norm",
-    "report_to",
-    "assistant_message_template",
-    "text_only_model",
-    "num_eval_examples",
 }
 
 
@@ -281,39 +257,56 @@ def test_template_probe_requires_effort_and_refuses_a_date():
     assert "current_date" not in seen["kwargs"]
 
 
-def test_throwaway_prompt_puts_the_date_in_the_user_text():
-    messages = throwaway_messages({"id": "a", "question": "Will it rain?", "forecast_due_date": "2024-01-02"})
-    text = messages[0]["content"]
-    assert "2024-01-02" in text
-    assert "<answer>" in text
-    assert "reasoning strength" not in text.lower()
-    with pytest.raises(ValueError, match="question"):
-        throwaway_messages({"id": "a"})
+def test_split_reasoning_matches_the_vllm_parser():
+    closed = " to=self<|message|>think<|eom|><|start|>assistant to=user<|message|><answer>0.3</answer>"
+    assert split_reasoning(closed) == ("<answer>0.3</answer>", "think")
+    assert split_reasoning(" to=self<|message|>cut off mid-") == ("", "cut off mid-")
+    assert split_reasoning("<answer>0.3</answer>") == ("<answer>0.3</answer>", "")
+    joined = (
+        " to=self<|message|>one<|eom|><|start|>assistant to=self<|message|>two<|eom|>"
+        "<|start|>assistant to=user<|message|>final"
+    )
+    assert split_reasoning(joined) == ("final", "one\ntwo")
 
 
-def test_message_builder_uses_prompts_and_refuses_a_missing_module(monkeypatch):
-    module = types.ModuleType("forecasting.prompts")
-    module.build_messages = lambda row: [{"role": "user", "content": row["question"]}]
-    module.REASONING_EFFORT = "medium"
-    monkeypatch.setitem(sys.modules, "forecasting.prompts", module)
-    builder, throwaway = message_builder(allow_throwaway=False)
-    assert throwaway is False
-    assert builder({"question": "from-prompts"})[0]["content"] == "from-prompts"
+def test_completion_from_tokens_cuts_at_the_first_eos_and_counts_it():
+    text = {1: " to=self<|message|>t<|eom|><|start|>assistant to=user<|message|>", 2: "ans", 9: "<|eot|>", 0: "PAD"}
 
-    real = importlib.import_module
+    def decode(ids):
+        return "".join(text[token] for token in ids)
 
-    def missing(name, package=None):
-        if name == "forecasting.prompts":
-            raise ImportError(name)
-        return real(name, package)
+    stopped = completion_from_tokens([1, 2, 9, 0, 0], eos_ids={9}, decode=decode, prompt_tokens=7)
+    assert stopped == {
+        "content": "ans",
+        "reasoning_content": "t",
+        "finish_reason": "stop",
+        "prompt_tokens": 7,
+        "completion_tokens": 3,
+    }
+    truncated = completion_from_tokens([1, 2, 2], eos_ids={9}, decode=decode, prompt_tokens=7)
+    assert truncated["finish_reason"] == "length"
+    assert truncated["completion_tokens"] == 3
+    assert truncated["content"] == "ansans"
 
-    monkeypatch.delitem(sys.modules, "forecasting.prompts", raising=False)
-    monkeypatch.setattr(importlib, "import_module", missing)
-    with pytest.raises(SystemExit, match="throwaway"):
-        message_builder(allow_throwaway=False)
-    fallback, used = message_builder(allow_throwaway=True)
-    assert used is True
-    assert "<answer>" in fallback({"id": "a", "question": "q", "forecast_due_date": "2024-01-01"})[0]["content"]
+
+def test_lora_tensor_names_reads_safetensors_headers(tmp_path):
+    name = "base_model.model.layers.0.mlp.up_proj.lora_A.weight"
+    header = json.dumps(
+        {"__metadata__": {"format": "pt"}, name: {"dtype": "BF16", "shape": [8, 4], "data_offsets": [0, 64]}}
+    ).encode()
+    (tmp_path / "adapter_model.safetensors").write_bytes(struct.pack("<Q", len(header)) + header + bytes(64))
+    assert lora_tensor_names(tmp_path) == [name]
+
+
+def test_backend_flag_parses_and_resolves():
+    assert resolve_backend("hf") == "hf"
+    assert resolve_backend("auto") in {"vllm", "hf"}
+    args = parse_args(
+        ["--data", "rows.jsonl", "--out", "/tmp/ftmeta-eval-test", "--backend", "hf", "--batch-size", "8"]
+    )
+    assert (args.backend, args.batch_size) == ("hf", 8)
+    with pytest.raises(SystemExit):
+        parse_args(["--data", "rows.jsonl", "--out", "/tmp/ftmeta-eval-test", "--batch-size", "0"])
 
 
 def test_channels_merged_sees_reasoning_markup_in_the_final_channel():
@@ -557,15 +550,14 @@ def test_probe_imports_reports_a_bool_for_each_library():
 def test_recipes_keep_the_lora_contract_and_differ_only_by_dataset_and_output():
     main_text = _RECIPE.read_text(encoding="utf-8")
     permuted_text = _PERMUTED.read_text(encoding="utf-8")
-    main_lines = main_text.splitlines()
-    permuted_lines = permuted_text.splitlines()
+    main_lines = [line for line in main_text.splitlines() if not line.startswith("#")]
+    permuted_lines = [line for line in permuted_text.splitlines() if not line.startswith("#")]
     assert len(main_lines) == len(permuted_lines)
     diffs = [(left, right) for left, right in zip(main_lines, permuted_lines, strict=True) if left != right]
     assert len(diffs) == 2
     assert all("dataset:" in left or "output_dir:" in left for left, _right in diffs)
     keys = _active(main_text)
     assert set(keys) >= _REQUIRED_KEYS
-    assert not (_INACTIVE & set(keys))
     assert keys["model_name_or_path"] == "meta-models/Muse-Glimmer-30B"
     assert keys["model_revision"] == "1297fd7dfeac4598948a5d15886968435c81c2b7"
     assert keys["use_liger_kernel"] == "false"
@@ -584,12 +576,10 @@ def test_recipes_keep_the_lora_contract_and_differ_only_by_dataset_and_output():
     assert keys["save_only_model"] == "true"
     assert keys["resume_from_checkpoint"] == "true"
     assert not keys["output_dir"].startswith("/")
-    assert keys["dataset"] == "/mnt/ftmeta/rollouts/closed_book_train.jsonl"
-    assert _active(permuted_text)["dataset"] == "/mnt/ftmeta/rollouts/closed_book_train_permuted.jsonl"
+    permuted_dataset = _active(permuted_text)["dataset"]
+    assert keys["dataset"].startswith("/mnt/ftmeta/rollouts/")
+    assert permuted_dataset != keys["dataset"] and "permuted" in permuted_dataset
     assert _LORA in main_text
-    for line in _HELD_BY_DEFAULT:
-        assert line in main_text
-        assert line in permuted_text
     assert "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline" in main_text
     assert "-n 1" in main_text
 

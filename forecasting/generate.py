@@ -1,16 +1,12 @@
 """Sample Muse Glimmer forecasting rollouts and the pieces the eval and train paths share.
 
-Run as ``python forecasting/generate.py`` from a checkout. The repo root is inserted on
-``sys.path`` because that invocation puts ``forecasting/`` there instead, which cannot
-import this package.
+Run as ``python -m forecasting.generate`` from the repo root.
 """
 
 from __future__ import annotations
 
 import argparse
-import functools
 import hashlib
-import importlib
 import json
 import logging
 import math
@@ -24,15 +20,20 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from huggingface_hub import snapshot_download
+
+from forecasting import prompts, scoring
+from forecasting.train_log import redact
+
 logger = logging.getLogger(__name__)
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
 MODEL_ID = "meta-models/Muse-Glimmer-30B"
 MODEL_REVISION = "1297fd7dfeac4598948a5d15886968435c81c2b7"
-CHAT_TEMPLATE = "jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja"
+CHAT_TEMPLATE = REPO_ROOT / "jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja"
 LORA_NAME = "forecast"
 DEFAULT_MAX_TOKENS = 2048
 DEFAULT_TEMPERATURE = 0.7
@@ -50,42 +51,24 @@ _ROLLOUT_KEYS = (
     "finish_reasons",
     "completion_tokens",
 )
-_LORA_PAIR = re.compile(
-    r"language_model\.layers\.(\d+)\."
-    r"(self_attn(?:\.original_attention)?\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))"
-    r"\.lora_A\b"
-)
-_NUMBER = r"['\"]?([+-]?(?:\d+\.\d+|\d+)(?:[eE][+-]?\d+)?)"
-_LOSS_LINE = re.compile(rf"""['"]loss['"]\s*:\s*{_NUMBER}""")
-_TRAIN_RUNTIME = re.compile(rf"""['"]train_runtime['"]\s*:\s*{_NUMBER}""")
-_TRAIN_STEPS = re.compile(rf"""['"]train_steps_per_second['"]\s*:\s*{_NUMBER}""")
-_TRAINABLE = re.compile(r"trainable param(?:eter)?s\s*[:=]\s*([\d,]+)", re.IGNORECASE)
-_TQDM_ELAPSED = re.compile(r"(\d+)/(\d+)\s+\[(\d+:\d+(?::\d+)?)<")
-_STAMP = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:,(\d+))?")
 _PLAIN_YAML = re.compile(r"^[A-Za-z0-9_./+-]+$")
 _YAML_RESERVED = {"yes", "no", "true", "false", "null", "none", "on", "off"}
-_SECRET = re.compile(
-    r"hf_[A-Za-z0-9]+|sk-[A-Za-z0-9]+|Bearer [A-Za-z0-9._\-]+|(?i:api[_-]?key[\"']?\s*[:=]\s*[\"']?[^\s\"']+)"
+# vLLM's ``muse_glimmer`` reasoning parser (``extract_reasoning``), ported pattern for pattern.
+_CHANNEL_HEADER = r"to=[^\s<]+<\|message\|>"
+_JOINED_REASONING = re.compile(r"<\|eom\|>(?:(?!to=self<\|message\|>).)*?to=self<\|message\|>", re.DOTALL)
+_CLOSED_REASONING = re.compile(r"to=self<\|message\|>(.*?)<\|eom\|>", re.DOTALL)
+_FINAL_CHANNEL = re.compile(r"to=user<\|message\|>(.*?)(?=<\|eot\|>|<\|eom\|>|$)", re.DOTALL)
+_STRIP_CLOSED_REASONING = re.compile(r"(?:<\|start\|>assistant\s*)?to=self<\|message\|>.*?<\|eom\|>", re.DOTALL)
+_STRIP_OPEN_REASONING = re.compile(
+    r"(?:<\|start\|>assistant\s*)?to=self<\|message\|>"
+    r"(?:(?!<\|eom\|>)(?!" + _CHANNEL_HEADER + r").)*"
+    r"(?=" + _CHANNEL_HEADER + r"|$)",
+    re.DOTALL,
 )
-
-
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
-def _ensure_root() -> Path:
-    root = _repo_root()
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    return root
-
-
-_ROOT = _ensure_root()
-
-
-@functools.cache
-def _scoring() -> Any:
-    return importlib.import_module("forecasting.scoring")
+_OPEN_REASONING = re.compile(
+    r"to=self<\|message\|>((?:(?!<\|eom\|>)(?!" + _CHANNEL_HEADER + r").)*)(?=" + _CHANNEL_HEADER + r"|$)",
+    re.DOTALL,
+)
 
 
 def sample_seed(item_id: str, sample_index: int, run_seed: int = 0) -> int:
@@ -145,22 +128,6 @@ def context_length(prompt_tokens: int, max_tokens: int, margin: int = 256, ceili
     if length > ceiling:
         raise ValueError(f"max model length {length} exceeds {ceiling}")
     return length
-
-
-def redact(text: str) -> str:
-    """Strip Hub and API tokens from a log tail before it is stored or raised."""
-
-    def replace(match: re.Match[str]) -> str:
-        token = match.group(0)
-        if token.startswith("hf_"):
-            return "hf_[redacted]"
-        if token.startswith("sk-"):
-            return "sk-[redacted]"
-        if token.startswith("Bearer "):
-            return "Bearer [redacted]"
-        return "[redacted]"
-
-    return _SECRET.sub(replace, text)
 
 
 def yaml_scalar(value: object) -> str:
@@ -285,54 +252,6 @@ def render_probe(tokenizer: Any) -> str:
     return rendered
 
 
-def default_reasoning_effort() -> str:
-    """``forecasting.prompts.REASONING_EFFORT`` when that module is importable, else medium."""
-    try:
-        prompts = importlib.import_module("forecasting.prompts")
-    except ImportError:
-        return "medium"
-    effort = getattr(prompts, "REASONING_EFFORT", "medium")
-    if not isinstance(effort, str) or not effort:
-        return "medium"
-    return effort
-
-
-def throwaway_messages(row: dict[str, Any]) -> list[dict[str, str]]:
-    """Temporary prompt used only when ``forecasting.prompts`` is not in the checkout yet."""
-    question = row.get("question")
-    if not isinstance(question, str) or not question.strip():
-        raise ValueError(f"row {row.get('id')!r} needs a question for the temporary prompt")
-    due = row.get("forecast_due_date", "unspecified")
-    return [
-        {
-            "role": "user",
-            "content": (
-                f"Forecast due date: {due}.\n\n"
-                f"Question: {question}\n\n"
-                "Give a probability between 0 and 1 that the answer is yes. "
-                "Put only the decimal probability in <answer></answer> in your final answer."
-            ),
-        }
-    ]
-
-
-def message_builder(allow_throwaway: bool) -> tuple[Any, bool]:
-    """``(build_messages, used_throwaway)``. Refuses to invent a prompt unless the flag is set."""
-    try:
-        prompts = importlib.import_module("forecasting.prompts")
-    except ImportError:
-        prompts = None
-    if prompts is not None and hasattr(prompts, "build_messages"):
-        return prompts.build_messages, False
-    if allow_throwaway:
-        logger.warning("forecasting.prompts is missing; using the temporary prompt")
-        return throwaway_messages, True
-    raise SystemExit(
-        "forecasting.prompts.build_messages is not importable. "
-        "Pass --allow-throwaway-prompt to use the temporary prompt."
-    )
-
-
 def validate_messages(messages: object, item_id: object) -> list[dict[str, Any]]:
     """A non-empty text chat. Image parts are refused: this run never sends them."""
     if not isinstance(messages, list) or not messages:
@@ -424,7 +343,6 @@ def validate_rollout(row: dict[str, Any]) -> None:
 
 def training_rows_from_rollouts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Halo offline-GRPO rows whose reward is the paper log score of the final channel."""
-    score = _scoring()
     built = []
     for row in rows:
         validate_rollout(row)
@@ -432,7 +350,7 @@ def training_rows_from_rollouts(rows: list[dict[str, Any]]) -> list[dict[str, An
         rewards = []
         for completion in row["completions"]:
             content, _reasoning = assistant_channels(completion)
-            rewards.append(score.paper_log_reward(score.extract_probability(content), label))
+            rewards.append(scoring.paper_log_reward(scoring.extract_probability(content), label))
         built.append(
             {
                 "prompt": row["prompt"],
@@ -461,112 +379,6 @@ def extrapolate_training_cost(
     steps = math.ceil(groups * completions / per_step)
     hours = steps * seconds_per_step / 3600
     return {"steps": float(steps), "hours": hours, "dollars": hours * dollars_per_hour}
-
-
-def _stamp_of(line: str) -> datetime | None:
-    match = _STAMP.search(line)
-    if match is None:
-        return None
-    stamped = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")
-    if match.group(2):
-        millis = match.group(2)[:3].ljust(3, "0")
-        stamped = stamped.replace(microsecond=int(millis) * 1000)
-    return stamped
-
-
-def _clock_seconds(text: str) -> int:
-    parts = [int(part) for part in text.split(":")]
-    if len(parts) == 2:
-        return parts[0] * 60 + parts[1]
-    return parts[0] * 3600 + parts[1] * 60 + parts[2]
-
-
-def _tqdm_gaps(text: str, n_losses: int) -> list[float]:
-    """Per-step seconds from the training tqdm bar, ignoring dataset-loading bars."""
-    elapsed: dict[int, int] = {}
-    for match in _TQDM_ELAPSED.finditer(text):
-        step, total = int(match.group(1)), int(match.group(2))
-        if step < 1 or (n_losses and total != n_losses):
-            continue
-        seconds = _clock_seconds(match.group(3))
-        if step not in elapsed or seconds < elapsed[step]:
-            elapsed[step] = seconds
-    ordered = [elapsed[step] for step in sorted(elapsed)]
-    if len(ordered) < 2:
-        return []
-    return [float(ordered[0]), *[float(later - earlier) for earlier, later in zip(ordered, ordered[1:], strict=False)]]
-
-
-def parse_train_log(text: str) -> dict[str, Any]:
-    """Losses, step gaps, and the trainable-parameter line from a Halo ``run.log``."""
-    losses = [float(value) for value in _LOSS_LINE.findall(text)]
-    step_times = [_stamp_of(line) for line in text.splitlines() if _LOSS_LINE.search(line)]
-    stamps = [stamp for stamp in step_times if stamp is not None]
-    gaps = [(later - earlier).total_seconds() for earlier, later in zip(stamps, stamps[1:], strict=False)]
-    if len(gaps) < 2:
-        gaps = _tqdm_gaps(text, len(losses)) or gaps
-    runtime = _TRAIN_RUNTIME.search(text)
-    steps_per_second = _TRAIN_STEPS.search(text)
-    trainable = _TRAINABLE.search(text)
-    steady = gaps[1:] if len(gaps) >= 3 else gaps
-    return {
-        "losses": losses,
-        "n_logged_steps": len(losses),
-        "seconds_per_step_median": _median(steady) if steady else None,
-        "seconds_per_step_mean": (sum(gaps) / len(gaps)) if gaps else None,
-        "first_gap_seconds": gaps[0] if gaps else None,
-        "train_runtime_seconds": float(runtime.group(1)) if runtime else None,
-        "train_steps_per_second": float(steps_per_second.group(1)) if steps_per_second else None,
-        "trainable_params": int(trainable.group(1).replace(",", "")) if trainable else None,
-    }
-
-
-def _median(values: list[float]) -> float:
-    ordered = sorted(values)
-    mid = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[mid]
-    return (ordered[mid - 1] + ordered[mid]) / 2
-
-
-def classify_lora_names(names: list[str]) -> dict[str, Any]:
-    """Count language-model LoRA pairs. Attention ``gate_proj`` and the vision tower are ignored."""
-    pairs: set[tuple[str, str]] = set()
-    projections: set[str] = set()
-    layers: set[str] = set()
-    ignored = 0
-    for name in names:
-        match = _LORA_PAIR.search(name)
-        if match is None:
-            if "lora_A" in name:
-                ignored += 1
-            continue
-        layer, path, attn_proj, mlp_proj = match.group(1), match.group(2), match.group(3), match.group(4)
-        projection = attn_proj or mlp_proj
-        pairs.add((layer, path))
-        layers.add(layer)
-        projections.add(projection)
-    return {
-        "pairs": len(pairs),
-        "layers": len(layers),
-        "projections": sorted(projections),
-        "n_projections": len(projections),
-        "ignored_lora_a": ignored,
-        "tensors": len(names),
-    }
-
-
-def lora_tensor_names(directory: Path) -> list[str]:
-    """Every tensor name under ``directory``. Used on the training image, which has safetensors."""
-    module = importlib.import_module("safetensors")
-    files = sorted(directory.rglob("*.safetensors"))
-    if not files:
-        raise FileNotFoundError(f"no safetensors under {directory}")
-    names: list[str] = []
-    for file in files:
-        with module.safe_open(str(file), framework="pt", device="cpu") as handle:
-            names.extend(handle.keys())
-    return names
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -696,6 +508,44 @@ def _completion_record(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def split_reasoning(text: str) -> tuple[str, str]:
+    """``(content, reasoning_content)`` of decoded output with its framing tokens, split as vLLM's parser splits it.
+
+    Reasoning is every ``to=self`` body, a truncated one included; content is the ``to=user`` body. Output with no
+    channel header is all content, as in vLLM.
+    """
+    reasoning = "\n".join(_CLOSED_REASONING.findall(_JOINED_REASONING.sub("\n", text)))
+    open_match = _OPEN_REASONING.search(text)
+    if open_match and open_match.group(1):
+        reasoning = f"{reasoning}\n{open_match.group(1)}" if reasoning else open_match.group(1)
+    remainder = _STRIP_OPEN_REASONING.sub("", _STRIP_CLOSED_REASONING.sub("", text))
+    if "<atem:invoke" in remainder or "<atem:function_calls>" in remainder:
+        return remainder, reasoning
+    final = _FINAL_CHANNEL.search(text)
+    if final:
+        return final.group(1), reasoning
+    if "to=self<|message|>" in text:
+        return "", reasoning
+    return text, ""
+
+
+def completion_from_tokens(tokens: list[int], *, eos_ids: set[int], decode: Any, prompt_tokens: int) -> dict[str, Any]:
+    """The record :func:`chat_completion` returns, built from one row of generated ids padded past its EOS.
+
+    The EOS is counted but not decoded, as vLLM does; ``decode`` must keep special tokens, which frame the channels.
+    """
+    stop = next((index for index, token in enumerate(tokens) if token in eos_ids), None)
+    kept = tokens if stop is None else tokens[:stop]
+    content, reasoning = split_reasoning(decode(kept))
+    return {
+        "content": content,
+        "reasoning_content": reasoning,
+        "finish_reason": "length" if stop is None else "stop",
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": len(kept) + (stop is not None),
+    }
+
+
 def complete_jobs(
     base_url: str,
     jobs: list[dict[str, Any]],
@@ -784,7 +634,7 @@ class VllmServer:
         logger.info("starting vLLM: %s", " ".join(self.command))
         self.process = subprocess.Popen(
             self.command,
-            cwd=str(_ROOT),
+            cwd=str(REPO_ROOT),
             stdout=self._log_handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -835,14 +685,15 @@ def _health(port: int) -> bool:
 
 def load_tokenizer(model: str, revision: str, template: Path) -> Any:
     """The checkpoint tokenizer with the run's chat template installed."""
-    transformers = importlib.import_module("transformers")
-    tokenizer = transformers.AutoTokenizer.from_pretrained(model, revision=revision)
+    from transformers import AutoTokenizer  # noqa: PLC0415  (not on the operator's machine)
+
+    tokenizer = AutoTokenizer.from_pretrained(model, revision=revision)
     tokenizer.chat_template = template.read_text(encoding="utf-8")
     return tokenizer
 
 
-def count_prompt_tokens(tokenizer: Any, messages: list[dict[str, Any]], reasoning_effort: str) -> int:
-    """Token count of the rendered prompt, including the generation prefix."""
+def prompt_token_ids(tokenizer: Any, messages: list[dict[str, Any]], reasoning_effort: str) -> list[int]:
+    """Ids of the rendered prompt, including the generation prefix. The template writes the BOS itself."""
     encoded = tokenizer.apply_chat_template(
         messages,
         tokenize=True,
@@ -851,7 +702,7 @@ def count_prompt_tokens(tokenizer: Any, messages: list[dict[str, Any]], reasonin
     )
     if hasattr(encoded, "input_ids"):
         encoded = encoded["input_ids"]
-    return len(encoded)
+    return list(encoded)
 
 
 def prompt_warns_about_effort(messages: list[dict[str, Any]]) -> bool:
@@ -871,7 +722,6 @@ def rollout_stats(rows: list[dict[str, Any]], *, generation_seconds: float, boot
     """Lengths, malformed rate, length-stop rate, and completion tokens per second."""
     if not rows:
         raise ValueError("no rollouts to summarize")
-    score = _scoring()
     prompt_values = [float(row["prompt_tokens"]) for row in rows]
     completion_values = [float(token) for row in rows for token in row["completion_tokens"]]
     reasons = [reason for row in rows for reason in row["finish_reasons"]]
@@ -882,7 +732,7 @@ def rollout_stats(rows: list[dict[str, Any]], *, generation_seconds: float, boot
     for row in rows:
         for completion in row["completions"]:
             content, reasoning = assistant_channels(completion)
-            probabilities.append(score.extract_probability(content))
+            probabilities.append(scoring.extract_probability(content))
             contents += 1
             if channels_merged(content):
                 merged += 1
@@ -895,7 +745,7 @@ def rollout_stats(rows: list[dict[str, Any]], *, generation_seconds: float, boot
         "prompt_tokens": percentiles(prompt_values),
         "completion_tokens": percentiles(completion_values),
         "finish_reason_length_rate": sum(reason == "length" for reason in reasons) / len(reasons),
-        "malformed_rate": score.malformed_rate(probabilities),
+        "malformed_rate": scoring.malformed_rate(probabilities),
         "parser_merged_rate": merged / contents,
         "completion_tokens_per_second": (completion_total / generation_seconds) if generation_seconds > 0 else None,
         "generation_seconds": generation_seconds,
@@ -973,9 +823,8 @@ def prefetch_checkpoint(model: str, revision: str, template: Path) -> dict[str, 
     """Download the checkpoint into ``HF_HOME`` and check the chat template against it."""
     os.environ["HF_HUB_DISABLE_XET"] = "1"
     removed = _drop_unmaterialized(_cache_snapshot(model, revision))
-    hub = importlib.import_module("huggingface_hub")
     started = time.monotonic()
-    path = hub.snapshot_download(model, revision=revision)
+    path = snapshot_download(model, revision=revision)
     small = [item.name for item in Path(path).glob("*.safetensors") if not _weight_is_real(item)]
     if small:
         raise RuntimeError(f"checkpoint shards are still pointers, not weights: {small}")
@@ -1011,27 +860,24 @@ def generate_rollouts(args: argparse.Namespace) -> dict[str, Any]:
         rows = rows[: args.limit]
     if not rows:
         raise ValueError(f"no rows in {args.data} for split {args.split!r}")
-    builder, used_throwaway = message_builder(args.allow_throwaway_prompt)
-    effort = args.reasoning_effort or default_reasoning_effort()
+    effort = args.reasoning_effort
     prepared = []
     for row in rows:
         if not isinstance(row.get("id"), str) or not row["id"]:
             raise ValueError(f"row id must be a non-empty string, got {row.get('id')!r}")
         label = coerce_label(row.get("label"))
-        messages = validate_messages(builder(row), row["id"])
+        messages = validate_messages(prompts.build_messages(row), row["id"])
         prepared.append({**row, "label": label, "messages": messages})
     if any(prompt_warns_about_effort(item["messages"]) for item in prepared):
         logger.warning("a system message already says reasoning strength; the template will skip the kwarg line")
-    template = args.template or (_ROOT / CHAT_TEMPLATE)
+    template = args.template
     if args.out.exists() and not args.resume and not args.overwrite:
         raise SystemExit(f"{args.out} exists; pass --resume or --overwrite")
     if args.overwrite and args.out.exists():
         args.out.unlink()
     done = _done_ids(args.out) if args.resume else set()
     pending = [item for item in prepared if item["id"] not in done]
-    logger.info(
-        "items=%s pending=%s throwaway_prompt=%s effort=%s", len(prepared), len(pending), used_throwaway, effort
-    )
+    logger.info("items=%s pending=%s effort=%s", len(prepared), len(pending), effort)
     results: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
     boot_seconds = 0.0
@@ -1042,7 +888,7 @@ def generate_rollouts(args: argparse.Namespace) -> dict[str, Any]:
         tokenizer = load_tokenizer(args.model, args.revision, template)
         if not args.skip_template_check:
             render_probe(tokenizer)
-        longest = max(count_prompt_tokens(tokenizer, item["messages"], effort) for item in pending)
+        longest = max(len(prompt_token_ids(tokenizer, item["messages"], effort)) for item in pending)
         model_len = context_length(longest, args.max_tokens)
         request_model = args.lora_name if adapter else args.served_model_name
         command = build_serve_command(
@@ -1128,7 +974,6 @@ def generate_rollouts(args: argparse.Namespace) -> dict[str, Any]:
             "revision": args.revision,
             "adapter": adapter,
             "reasoning_effort": effort,
-            "throwaway_prompt": used_throwaway,
             "max_tokens": args.max_tokens,
             "temperature": args.temperature,
             "top_p": args.top_p,
@@ -1157,11 +1002,10 @@ def resolve_adapter(adapter: str) -> str:
     path = Path(adapter)
     if path.exists():
         return str(path.resolve())
-    hub = importlib.import_module("huggingface_hub")
     repo, separator, revision = adapter.partition("@")
     if not separator:
         revision = ""
-    return str(hub.snapshot_download(repo, revision=revision or None))
+    return str(snapshot_download(repo, revision=revision or None))
 
 
 def _coerce_set(raw: str) -> object:
@@ -1211,12 +1055,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--workers", type=int, default=128)
     parser.add_argument("--model", default=MODEL_ID)
     parser.add_argument("--revision", default=MODEL_REVISION)
-    parser.add_argument("--template", type=Path)
+    parser.add_argument("--template", type=Path, default=CHAT_TEMPLATE)
     parser.add_argument("--adapter", default="")
     parser.add_argument("--served-model-name", default=MODEL_ID)
     parser.add_argument("--lora-name", default=LORA_NAME)
-    parser.add_argument("--reasoning-effort", default="")
-    parser.add_argument("--allow-throwaway-prompt", action="store_true")
+    parser.add_argument("--reasoning-effort", default=prompts.REASONING_EFFORT)
     parser.add_argument("--max-generation-seconds", type=float, default=2400)
     parser.add_argument("--boot-timeout", type=float, default=1800)
     parser.add_argument("--request-timeout", type=float, default=900)
@@ -1247,7 +1090,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.overlay_recipe:
         _overlay_cli(args)
         return
-    template = args.template or (_ROOT / CHAT_TEMPLATE)
+    template = args.template
     if args.prefetch_only:
         result = prefetch_checkpoint(args.model, args.revision, template)
         if args.stats:
