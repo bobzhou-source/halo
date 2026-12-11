@@ -1,0 +1,18 @@
+{#- Nemotron 3.5 Lightning, thinking on: a user turn renders with the stock template's thinking-on
+    generation prompt after it, and an assistant turn renders as its bare content and end of turn. Offline
+    GRPO splits a completion off at template(prompt), so each completion is the reply (reasoning, the think
+    close, the answer lines) and <|im_end|>, conditioned on the prompt ids the thinking-on readout uses. -#}
+{{- '<|im_start|>system\n' }}
+{%- if messages[0]['role'] == 'system' %}
+    {{- messages[0]['content'] }}
+{%- endif %}
+{{- '<|im_end|>\n' }}
+{%- for message in messages %}
+    {%- if message['role'] == 'user' %}
+        {{- '<|im_start|>user\n' + message['content'] + '<|im_end|>\n<|im_start|>assistant\n<think>\n' }}
+    {%- elif message['role'] == 'assistant' %}
+        {{- message['content'] + '<|im_end|>\n' }}
+    {%- elif message['role'] != 'system' %}
+        {{- raise_exception('only system, user and assistant turns render') }}
+    {%- endif %}
+{%- endfor %}

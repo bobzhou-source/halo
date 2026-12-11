@@ -1,0 +1,52 @@
+{
+  "n_pool": 6401,
+  "n_prompts": 640,
+  "n_replies": 5120,
+  "accuracy": 0.764453125,
+  "grounded_rate": 0.762890625,
+  "failure_rate": 0.1724609375,
+  "truncation_rate": 0.162890625,
+  "name_override_rate": 0.002734375,
+  "think_tokens": {
+    "all": {
+      "mean": 2099.3333984375,
+      "p50": 1730.0,
+      "p95": 4096.0
+    },
+    "correct": {
+      "mean": 1678.2376085845683,
+      "p50": 1509.5,
+      "p95": 3279.0
+    }
+  },
+  "reward": {
+    "mean": 1.923055765625,
+    "min": -2.0,
+    "max": 3.09
+  },
+  "kinds": {
+    "hard": 277,
+    "efficiency": 312,
+    "other": 27,
+    "tied": 24
+  },
+  "kept": {
+    "hard": 277,
+    "efficiency": 130,
+    "other": 27,
+    "total": 434
+  },
+  "generation_seconds": 1061.2254438280002,
+  "output_tokens": 10959538,
+  "output_tokens_per_second": 10327.247677427798,
+  "wall_seconds": 1202.9172268759999,
+  "model": "/hf/hub/models--nvidia--NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/snapshots/a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
+  "seed": 0,
+  "prompt_limit": 640,
+  "samples": 8,
+  "temperature": 1.0,
+  "max_tokens": 4096,
+  "max_model_len": 8192,
+  "efficiency_share": 0.3,
+  "max_groups": 0
+}

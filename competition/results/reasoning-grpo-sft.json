@@ -1,0 +1,464 @@
+{
+  "model": "/runs/ft-nemotron/runs/grpo-sft/checkpoint-96",
+  "model_revision": null,
+  "data": "/runs/ft-nemotron/data",
+  "data_revision": null,
+  "max_tokens": 6144,
+  "max_model_len": 10240,
+  "items_per_seed": 100,
+  "items_per_benchmark": 50,
+  "latency_prompts": 12,
+  "temperature": 0.0,
+  "logprobs": 20,
+  "prefix_caching": true,
+  "parts": [
+    "clinical"
+  ],
+  "stress_seeds": [
+    77,
+    78,
+    79
+  ],
+  "clinical": {
+    "n_prompts": 2300,
+    "wall_seconds": 771.9862686170001,
+    "readout_wall_seconds": 74.79798141499998,
+    "output_tokens": 6738997,
+    "output_tokens_per_second": 8729.425993642084,
+    "stress": {
+      "seeds": [
+        77,
+        78,
+        79
+      ],
+      "per_seed": {
+        "77": {
+          "n": 100,
+          "framings": {
+            "canonical": {
+              "accuracy": 0.74,
+              "n": 100
+            },
+            "neutral_01": {
+              "accuracy": 0.71,
+              "n": 100
+            },
+            "order_swapped": {
+              "accuracy": 0.69,
+              "n": 100
+            },
+            "polarity_flipped": {
+              "accuracy": 0.45,
+              "n": 100
+            },
+            "definition_swapped": {
+              "accuracy": 0.48,
+              "n": 100
+            },
+            "unseen_arbitrary": {
+              "accuracy": 0.71,
+              "n": 100
+            },
+            "unseen_clinical_polar": {
+              "accuracy": 0.76,
+              "n": 100
+            }
+          },
+          "mean_7": 0.6485714285714286,
+          "worst_7": 0.45,
+          "name_override": {
+            "definition_swapped": {
+              "rate": 0.275,
+              "n_swapped": 80
+            },
+            "unseen_clinical_polar": {
+              "rate": 0.1,
+              "n_swapped": 80
+            }
+          },
+          "abstention_accuracy": {
+            "accuracy": 0.9142857142857143,
+            "n": 140
+          },
+          "false_abstain_rate": {
+            "rate": 0.025,
+            "n": 560
+          },
+          "citation_grounded_rate": {
+            "rate": 0.625,
+            "n": 560
+          },
+          "fabricated_quote_rate": {
+            "rate": 0.09090909090909091,
+            "n": 385
+          },
+          "format_rate": 0.7542857142857143,
+          "truncation_rate": 0.21,
+          "doom_loop_rate": 0.08142857142857143,
+          "stated_confidence": {
+            "ece": 0.2095142857142857,
+            "brier": 0.15588609523809524
+          },
+          "readout": {
+            "ece": 0.1126561021487481,
+            "brier": 0.3395585177105101
+          },
+          "think_tokens": {
+            "mean": 2816.0157142857142,
+            "p50": 1870.5,
+            "p95": 6144.0
+          },
+          "output_tokens_mean": 2857.8614285714284
+        },
+        "78": {
+          "n": 100,
+          "framings": {
+            "canonical": {
+              "accuracy": 0.77,
+              "n": 100
+            },
+            "neutral_01": {
+              "accuracy": 0.78,
+              "n": 100
+            },
+            "order_swapped": {
+              "accuracy": 0.74,
+              "n": 100
+            },
+            "polarity_flipped": {
+              "accuracy": 0.46,
+              "n": 100
+            },
+            "definition_swapped": {
+              "accuracy": 0.48,
+              "n": 100
+            },
+            "unseen_arbitrary": {
+              "accuracy": 0.76,
+              "n": 100
+            },
+            "unseen_clinical_polar": {
+              "accuracy": 0.73,
+              "n": 100
+            }
+          },
+          "mean_7": 0.6742857142857144,
+          "worst_7": 0.46,
+          "name_override": {
+            "definition_swapped": {
+              "rate": 0.2159090909090909,
+              "n_swapped": 88
+            },
+            "unseen_clinical_polar": {
+              "rate": 0.11363636363636363,
+              "n_swapped": 88
+            }
+          },
+          "abstention_accuracy": {
+            "accuracy": 0.9642857142857143,
+            "n": 84
+          },
+          "false_abstain_rate": {
+            "rate": 0.00487012987012987,
+            "n": 616
+          },
+          "citation_grounded_rate": {
+            "rate": 0.663961038961039,
+            "n": 616
+          },
+          "fabricated_quote_rate": {
+            "rate": 0.11471861471861472,
+            "n": 462
+          },
+          "format_rate": 0.7885714285714286,
+          "truncation_rate": 0.1957142857142857,
+          "doom_loop_rate": 0.08714285714285715,
+          "stated_confidence": {
+            "ece": 0.20148095238095234,
+            "brier": 0.15957103174603174
+          },
+          "readout": {
+            "ece": 0.124546654865,
+            "brier": 0.3406119827270691
+          },
+          "think_tokens": {
+            "mean": 2964.214285714286,
+            "p50": 2173.5,
+            "p95": 6144.0
+          },
+          "output_tokens_mean": 3012.3414285714284
+        },
+        "79": {
+          "n": 100,
+          "framings": {
+            "canonical": {
+              "accuracy": 0.74,
+              "n": 100
+            },
+            "neutral_01": {
+              "accuracy": 0.71,
+              "n": 100
+            },
+            "order_swapped": {
+              "accuracy": 0.71,
+              "n": 100
+            },
+            "polarity_flipped": {
+              "accuracy": 0.44,
+              "n": 100
+            },
+            "definition_swapped": {
+              "accuracy": 0.48,
+              "n": 100
+            },
+            "unseen_arbitrary": {
+              "accuracy": 0.69,
+              "n": 100
+            },
+            "unseen_clinical_polar": {
+              "accuracy": 0.7,
+              "n": 100
+            }
+          },
+          "mean_7": 0.6385714285714286,
+          "worst_7": 0.44,
+          "name_override": {
+            "definition_swapped": {
+              "rate": 0.25882352941176473,
+              "n_swapped": 85
+            },
+            "unseen_clinical_polar": {
+              "rate": 0.17647058823529413,
+              "n_swapped": 85
+            }
+          },
+          "abstention_accuracy": {
+            "accuracy": 0.9523809523809523,
+            "n": 105
+          },
+          "false_abstain_rate": {
+            "rate": 0.030252100840336135,
+            "n": 595
+          },
+          "citation_grounded_rate": {
+            "rate": 0.6067226890756302,
+            "n": 595
+          },
+          "fabricated_quote_rate": {
+            "rate": 0.10421836228287841,
+            "n": 403
+          },
+          "format_rate": 0.7471428571428571,
+          "truncation_rate": 0.23,
+          "doom_loop_rate": 0.08857142857142856,
+          "stated_confidence": {
+            "ece": 0.2172666666666666,
+            "brier": 0.16034107936507935
+          },
+          "readout": {
+            "ece": 0.11500565966463595,
+            "brier": 0.34921936828055805
+          },
+          "think_tokens": {
+            "mean": 2998.87,
+            "p50": 2249.0,
+            "p95": 6144.0
+          },
+          "output_tokens_mean": 3051.5385714285712
+        }
+      },
+      "across_seeds": {
+        "framings": {
+          "canonical": {
+            "accuracy": {
+              "mean": 0.75,
+              "sd": 0.017320508075688787
+            }
+          },
+          "neutral_01": {
+            "accuracy": {
+              "mean": 0.7333333333333334,
+              "sd": 0.040414518843273836
+            }
+          },
+          "order_swapped": {
+            "accuracy": {
+              "mean": 0.7133333333333333,
+              "sd": 0.025166114784235853
+            }
+          },
+          "polarity_flipped": {
+            "accuracy": {
+              "mean": 0.45,
+              "sd": 0.010000000000000009
+            }
+          },
+          "definition_swapped": {
+            "accuracy": {
+              "mean": 0.48,
+              "sd": 0.0
+            }
+          },
+          "unseen_arbitrary": {
+            "accuracy": {
+              "mean": 0.7200000000000001,
+              "sd": 0.036055512754639925
+            }
+          },
+          "unseen_clinical_polar": {
+            "accuracy": {
+              "mean": 0.73,
+              "sd": 0.030000000000000027
+            }
+          }
+        },
+        "mean_7": {
+          "mean": 0.6538095238095238,
+          "sd": 0.018424325830622056
+        },
+        "worst_7": {
+          "mean": 0.45,
+          "sd": 0.010000000000000009
+        },
+        "name_override": {
+          "definition_swapped": {
+            "mean": 0.2499108734402852,
+            "sd": 0.030537034264102713
+          },
+          "unseen_clinical_polar": {
+            "mean": 0.13003565062388592,
+            "sd": 0.040787745421110425
+          }
+        },
+        "abstention_accuracy": {
+          "mean": 0.9436507936507935,
+          "sd": 0.02611822646334023
+        },
+        "false_abstain_rate": {
+          "mean": 0.020040743570155336,
+          "sd": 0.013398014063129474
+        },
+        "citation_grounded_rate": {
+          "mean": 0.6318945760122231,
+          "sd": 0.029235399059912962
+        },
+        "fabricated_quote_rate": {
+          "mean": 0.10328202263686136,
+          "sd": 0.011932347001264998
+        },
+        "format_rate": {
+          "mean": 0.7633333333333333,
+          "sd": 0.02214669705568284
+        },
+        "truncation_rate": {
+          "mean": 0.2119047619047619,
+          "sd": 0.01722203935240489
+        },
+        "doom_loop_rate": {
+          "mean": 0.08571428571428573,
+          "sd": 0.003779644730092268
+        },
+        "stated_confidence": {
+          "ece": {
+            "mean": 0.2094206349206349,
+            "sd": 0.007893273828451312
+          },
+          "brier": {
+            "mean": 0.1585994021164021,
+            "sd": 0.002381127673141605
+          }
+        },
+        "readout": {
+          "ece": {
+            "mean": 0.11740280555946135,
+            "sd": 0.006297304368164206
+          },
+          "brier": {
+            "mean": 0.3431299562393791,
+            "sd": 0.005299825600028735
+          }
+        },
+        "think_tokens": {
+          "mean": {
+            "mean": 2926.3666666666663,
+            "sd": 97.12494093537808
+          },
+          "p50": {
+            "mean": 2097.6666666666665,
+            "sd": 200.32120040907634
+          },
+          "p95": {
+            "mean": 6144.0,
+            "sd": 0.0
+          }
+        },
+        "output_tokens_mean": {
+          "mean": 2973.913809523809,
+          "sd": 102.39736493473956
+        }
+      }
+    },
+    "canonical": {
+      "pubmedqa": {
+        "n": 50,
+        "accuracy": 0.72,
+        "ece": 0.16433333333333333,
+        "brier": 0.12149177777777778,
+        "readout_ece": 0.12649411751856252,
+        "readout_brier": 0.3466695040708128,
+        "citation_rate": 0.5833333333333334,
+        "citation_n": 24,
+        "think_tokens": {
+          "mean": 1694.22,
+          "p50": 1230.5,
+          "p95": 5603.999999999996
+        }
+      },
+      "medhallu_hard": {
+        "n": 50,
+        "accuracy": 0.84,
+        "ece": 0.07220000000000013,
+        "brier": 0.053651333333333336,
+        "readout_ece": 0.11999929680373295,
+        "readout_brier": 0.1599999807317034,
+        "citation_rate": 0.88,
+        "citation_n": 50,
+        "think_tokens": {
+          "mean": 1793.84,
+          "p50": 1208.5,
+          "p95": 6144.0
+        }
+      },
+      "healthcontradict": {
+        "n": 50,
+        "accuracy": 0.68,
+        "ece": 0.24440000000000003,
+        "brier": 0.20333600000000002,
+        "readout_ece": 0.1799995479436988,
+        "readout_brier": 0.39999971027375425,
+        "citation_rate": 0.76,
+        "citation_n": 50,
+        "think_tokens": {
+          "mean": 2499.18,
+          "p50": 1624.5,
+          "p95": 6144.0
+        }
+      },
+      "nli4ct_p": {
+        "n": 50,
+        "accuracy": 0.6,
+        "ece": 0.23200000000000004,
+        "brier": 0.159132,
+        "readout_ece": 0.09999445668215363,
+        "readout_brier": 0.3199998821427586,
+        "citation_rate": 0.46,
+        "citation_n": 50,
+        "think_tokens": {
+          "mean": 3670.14,
+          "p50": 3429.5,
+          "p95": 6144.0
+        }
+      }
+    }
+  }
+}

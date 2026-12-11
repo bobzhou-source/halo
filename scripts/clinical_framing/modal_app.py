@@ -1,6 +1,7 @@
 """Modal launcher for the clinical-framing runs of Nemotron 3.5 Lightning: model download and data upload, EP=2 LoRA
-SFT and offline GRPO on 2x H200 (Halo's Hopper image), and the vLLM letter readout (evaluation, GRPO rollouts) on 1x
-H200. One local entrypoint per step: `modal run scripts/clinical_framing/modal_app.py::<step> --help`.
+SFT and offline GRPO on 2x H200 (Halo's Hopper image), and vLLM on 1x H200 for the letter readout and the thinking-on
+evaluation, rollouts and probe. One local entrypoint per step:
+`modal run scripts/clinical_framing/modal_app.py::<step> --help`.
 """
 
 import contextlib
@@ -20,17 +21,22 @@ MODEL_REVISION = "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
 HALO_IMAGE_TAG = "public.ecr.aws/whitecircle/halo:hopper-1.3.1"
 VLLM_IMAGE_TAG = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.1"
 SFT_RECIPE = "examples/sft/nemotron_h/nemotron-3.5-lightning-clinical-canonical-ep2-lora.yaml"
-GRPO_RECIPE = "examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-clinical-ep2-lora.yaml"
+GRPO_RECIPES = {
+    "letter": "examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-clinical-ep2-lora.yaml",
+    "reasoning": "examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-clinical-reasoning-ep2-lora.yaml",
+}
 
 # Cost assumption: an H200 bills $4.99/GPU-h (CPU $0.0473/core-h and memory $0.008/GiB-h on top), so each timeout
-# caps its step at timeout x GPUs x $4.99: SFT $10, GRPO $12.5, an evaluation $3.7, rollouts $3.3.
+# caps its step at timeout x GPUs x $4.99: SFT $10, GRPO $15, an evaluation $3.7, rollouts $3.3, a thinking-on
+# evaluation or rollout set $5.
 GPU_HOUR_USD = 4.99
 TRAIN_GPUS = 2
 DOWNLOAD_TIMEOUT_S = 2 * 3600
 SFT_TIMEOUT_S = 60 * 60
-GRPO_TIMEOUT_S = 75 * 60
+GRPO_TIMEOUT_S = 90 * 60
 EVAL_TIMEOUT_S = 45 * 60
 ROLLOUTS_TIMEOUT_S = 40 * 60
+THINKING_TIMEOUT_S = 60 * 60
 
 REMOTE_REPO = Path("/workspace")
 HF_MOUNT = Path("/hf")
@@ -100,7 +106,10 @@ def resolve_final_checkpoint(run: str) -> Path:
 
 
 def resolve_model_path(model: str) -> Path:
-    """``base`` -> the pinned hub snapshot in the cache volume; anything else -> that run's final checkpoint."""
+    """``base`` -> the pinned hub snapshot in the cache volume; ``<run>/checkpoint-<step>`` -> that checkpoint;
+    anything else -> that run's final checkpoint."""
+    if "/" in model:
+        return require_file(WORK_DIR / "runs" / model / "trainer_state.json", "that checkpoint is incomplete").parent
     if model != "base":
         return resolve_final_checkpoint(model)
     if not (BASE_SNAPSHOT / "config.json").is_file():
@@ -183,10 +192,10 @@ def run_sft(run: str, dataset: str, model: str, overrides: str) -> str:
     timeout=GRPO_TIMEOUT_S,
     env={"HF_HUB_OFFLINE": "1"},
 )
-def run_grpo(run: str, groups: str, model: str, overrides: str) -> str:
-    data = require_file(WORK_DIR / "rollouts" / f"{groups}.jsonl", "write it with the rollouts step")
+def run_grpo(run: str, groups: str, model: str, overrides: str, recipe: str) -> str:
+    data = require_file(WORK_DIR / "rollouts" / f"{groups}.jsonl", "write it with a rollouts step")
     with wall_clock(f"train_grpo {run}", TRAIN_GPUS):
-        return train(GRPO_RECIPE, "scripts/training/grpo/offline.py", run, data, model, overrides)
+        return train(GRPO_RECIPES[recipe], "scripts/training/grpo/offline.py", run, data, model, overrides)
 
 
 @app.function(image=vllm_image, volumes=volumes, gpu="H200", cpu=4, memory=32768, timeout=EVAL_TIMEOUT_S)
@@ -211,6 +220,19 @@ def run_rollouts(model: str, name: str, max_groups: int, seed: int) -> str:
     with wall_clock(f"rollouts {name}", 1):
         run_command(command)
     return str(out)
+
+
+@app.function(image=vllm_image, volumes=volumes, gpu="H200", cpu=4, memory=32768, timeout=THINKING_TIMEOUT_S)
+def run_thinking(module: str, model: str, out: str, args: str) -> str:
+    """``scripts.clinical_framing.<module>`` (reasoning_eval or reasoning_rollouts) on ``model`` with the uploaded data,
+    writing ``out`` under the runs volume."""
+    target = WORK_DIR / out
+    target.parent.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, "-m", f"scripts.clinical_framing.{module}", "--data", str(DATA_DIR)]
+    command += ["--model", str(resolve_model_path(model)), "--out", str(target), *shlex.split(args)]
+    with wall_clock(f"{module} {out}", 1):
+        run_command(command)
+    return str(target)
 
 
 @app.function(image=halo_image, volumes=volumes, secrets=[HF_SECRET], cpu=8, memory=16384, timeout=DOWNLOAD_TIMEOUT_S)
@@ -262,6 +284,20 @@ def rollouts(model: str = "base", name: str = "", max_groups: int = 3200, seed: 
 
 
 @app.local_entrypoint()
+def reasoning_eval(model: str = "base", name: str = "", args: str = ""):
+    """Thinking-on evaluation of ``model`` (``base``, a run, or ``<run>/checkpoint-<step>``) into
+    halo-runs:/ft-nemotron/reasoning-eval/<name>; ``args`` passes reasoning_eval flags."""
+    print(run_thinking.remote("reasoning_eval", model, f"reasoning-eval/{name or model}", args))
+
+
+@app.local_entrypoint()
+def reasoning_rollouts(model: str = "base", name: str = "", args: str = ""):
+    """Thinking-on offline GRPO groups sampled from ``model`` into halo-runs:/ft-nemotron/rollouts/<name>.jsonl;
+    ``args`` passes reasoning_rollouts flags."""
+    print(run_thinking.remote("reasoning_rollouts", model, f"rollouts/{name or model + '-reasoning'}.jsonl", args))
+
+
+@app.local_entrypoint()
 def train_sft(run: str, dataset: str = "sft_canonical.jsonl", model: str = "base", overrides: str = ""):
     """LoRA SFT of ``model`` on one uploaded data file; ``overrides`` takes scalar flags, as
     ``--overrides='--num_train_epochs=1 --weight_ema_decay=0.99'``."""
@@ -269,10 +305,12 @@ def train_sft(run: str, dataset: str = "sft_canonical.jsonl", model: str = "base
 
 
 @app.local_entrypoint()
-def train_grpo(run: str, groups: str, model: str = "base", overrides: str = ""):
-    """Offline GRPO of ``model`` (``base`` or an SFT run, which is then also the KL reference) on the rollouts step's
-    ``groups`` file."""
-    print(run_grpo.remote(run, groups, model, overrides))
+def train_grpo(run: str, groups: str, model: str = "base", overrides: str = "", recipe: str = "letter"):
+    """Offline GRPO of ``model`` (``base`` or an SFT run, which is then also the KL reference) on a rollouts step's
+    ``groups`` file, under the ``letter`` or the thinking-on ``reasoning`` recipe."""
+    if recipe not in GRPO_RECIPES:
+        raise ValueError(f"recipe {recipe!r} is not one of {sorted(GRPO_RECIPES)}")
+    print(run_grpo.remote(run, groups, model, overrides, recipe))
 
 
 @app.local_entrypoint()

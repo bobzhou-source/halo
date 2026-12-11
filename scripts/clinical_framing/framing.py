@@ -248,6 +248,49 @@ def render(example: Example, framing: str, seed: int = 0) -> RenderedPrompt:
     )
 
 
+def render_with_names(example: Example, names: Sequence[str], swap_definitions: bool, framing: str) -> RenderedPrompt:
+    """Render ``example`` under ``names``, recorded as ``framing``.
+
+    ``swap_definitions`` exchanges the polar pair's definitions and moves the gold letter with them, so that letter
+    still carries the gold label's definition while the definition sits under the other pole's name.
+    """
+    if not isinstance(framing, str) or framing == "":
+        raise ValueError("framing must be a non-empty string")
+    if len(example.label_space) > len(LETTERS):
+        raise ValueError(f"label space {example.label_space} exceeds {LETTERS}")
+    if example.gold not in example.label_space:
+        raise ValueError(f"gold {example.gold!r} is outside label space {example.label_space} for {example.uid}")
+    if isinstance(names, str) or len(names) != len(example.label_space):
+        raise ValueError(f"names must be one string per label in {example.label_space}")
+    if not all(isinstance(name, str) and name.strip() for name in names):
+        raise ValueError("option names must be non-empty strings")
+    if len(set(names)) != len(names):
+        raise ValueError(f"option names are not distinct: {tuple(names)}")
+
+    display = list(names)
+    definitions = [OPTION_DEFINITIONS[label] for label in example.label_space]
+    gold_index = example.label_space.index(example.gold)
+    if swap_definitions:
+        display, definitions, gold_index = _swap_polar_pair(
+            list(example.label_space), display, definitions, gold_index, swap_names=False
+        )
+    letters = LETTERS[: len(example.label_space)]
+    option_lines = [
+        f"{letter}. [{name}]: {definition}"
+        for letter, name, definition in zip(letters, display, definitions, strict=True)
+    ]
+    return RenderedPrompt(
+        uid=example.uid,
+        dataset=example.dataset,
+        framing=framing,
+        user_text=_user_text(example.context, example.question, option_lines),
+        letters=letters,
+        names=tuple(display),
+        definitions=tuple(definitions),
+        gold_index=gold_index,
+    )
+
+
 def build_messages(rendered: RenderedPrompt) -> list[dict[str, str]]:
     """The user turn a chat template reads before the generation prompt."""
     return [{"role": "user", "content": rendered.user_text}]

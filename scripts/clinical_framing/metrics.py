@@ -47,24 +47,22 @@ def brier_score(
     return total / len(rows)
 
 
-def expected_calibration_error(
-    probs: np.ndarray | Sequence[Sequence[float]],
-    golds: np.ndarray | Sequence[int],
-    n_bins: int = 15,
+def confidence_calibration_error(
+    confidence: np.ndarray | Sequence[float], correct: np.ndarray | Sequence[bool], n_bins: int = 15
 ) -> float:
-    """Top-1 ECE. Bin 0 is closed at 0; later bins are ``(lo, hi]`` up to 1."""
-    rows = _probability_rows(probs)
-    gold = _gold_indices(golds, len(rows), rows)
-    if not rows:
-        return 0.0
+    """ECE of top-1 confidences against whether each prediction was correct. Bin 0 is closed at 0; later bins are
+    ``(lo, hi]`` up to 1."""
+    confidence = np.asarray(confidence, dtype=np.float64)
+    correct = np.asarray(correct, dtype=np.float64)
+    if confidence.shape != correct.shape or confidence.ndim != 1:
+        raise ValueError("confidence and correct must be equal-length vectors")
     if n_bins < 1:
         raise ValueError("n_bins must be positive")
-    confidence = np.array([float(np.max(row)) for row in rows], dtype=np.float64)
-    predicted = np.array([int(np.argmax(row)) for row in rows], dtype=np.int64)
-    correct = (predicted == gold).astype(np.float64)
+    if not len(confidence):
+        return 0.0
     edges = np.linspace(0.0, 1.0, n_bins + 1)
     ece = 0.0
-    n_items = float(len(rows))
+    n_items = float(len(confidence))
     for index in range(n_bins):
         lo, hi = float(edges[index]), float(edges[index + 1])
         in_bin = (confidence >= lo) & (confidence <= hi) if index == 0 else (confidence > lo) & (confidence <= hi)
@@ -73,6 +71,23 @@ def expected_calibration_error(
             gap = abs(float(np.mean(correct[in_bin])) - float(np.mean(confidence[in_bin])))
             ece += (count / n_items) * gap
     return float(ece)
+
+
+def expected_calibration_error(
+    probs: np.ndarray | Sequence[Sequence[float]],
+    golds: np.ndarray | Sequence[int],
+    n_bins: int = 15,
+) -> float:
+    """Top-1 ECE of probability rows (``confidence_calibration_error`` of each row's max)."""
+    rows = _probability_rows(probs)
+    gold = _gold_indices(golds, len(rows), rows)
+    if not rows:
+        return 0.0
+    if n_bins < 1:
+        raise ValueError("n_bins must be positive")
+    confidence = np.array([float(np.max(row)) for row in rows], dtype=np.float64)
+    predicted = np.array([int(np.argmax(row)) for row in rows], dtype=np.int64)
+    return confidence_calibration_error(confidence, predicted == gold, n_bins)
 
 
 def aurc(correct: Sequence[float] | np.ndarray, uncertainty: Sequence[float] | np.ndarray) -> float:

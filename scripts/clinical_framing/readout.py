@@ -23,8 +23,11 @@ class LetterReadout:
     letter_mass: float
 
 
-def build_llm(model: str, max_model_len: int, revision: str | None = None) -> Any:
-    """A single-GPU Lightning engine: float32 Mamba cache, no speculation, no LoRA.
+def build_llm(
+    model: str, max_model_len: int, revision: str | None = None, *, prefix_caching: bool | None = None
+) -> Any:
+    """A single-GPU Lightning engine: float32 Mamba cache, no speculation, no LoRA. ``prefix_caching`` shares the
+    prefill of replies sampled from one prompt; ``None`` keeps vLLM's default.
 
     ``logprobs_mode`` stays ``raw_logprobs`` so letter scores are the full-vocabulary
     log-softmax, taken before sampling processors.
@@ -42,6 +45,7 @@ def build_llm(model: str, max_model_len: int, revision: str | None = None) -> An
         mamba_ssm_cache_dtype="float32",
         logprobs_mode="raw_logprobs",
         enable_lora=False,
+        enable_prefix_caching=prefix_caching,
         speculative_config=None,
     )
 
@@ -90,6 +94,17 @@ def resolve_prompt_token_ids(tokenizer: Any, user_text: str) -> list[int]:
         tokenize=True,
         add_generation_prompt=True,
         enable_thinking=False,
+    )
+    return _as_id_list(encoded)
+
+
+def resolve_thinking_prompt_token_ids(tokenizer: Any, user_text: str) -> list[int]:
+    """Chat-template ids for one user turn with the thinking-on generation prefix, which ends at ``<think>\\n``."""
+    encoded = tokenizer.apply_chat_template(
+        [{"role": "user", "content": user_text}],
+        tokenize=True,
+        add_generation_prompt=True,
+        enable_thinking=True,
     )
     return _as_id_list(encoded)
 

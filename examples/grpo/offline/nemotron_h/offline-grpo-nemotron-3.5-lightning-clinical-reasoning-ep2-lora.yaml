@@ -1,0 +1,104 @@
+# Offline GRPO on thinking-on clinical evidence verification — NVIDIA Nemotron 3.5 Lightning, EP=2 LoRA on 2x H200.
+# A group is one prompt with eight sampled replies (reasoning, then Evidence / Confidence / Answer lines), each scored
+# by scripts/clinical_framing/reasoning.py: correctness, then a verbatim citation, then the Brier score of the stated
+# confidence, with a small think-length rank bonus among the correct, cited replies and the floor reward for a
+# truncated, looping or unreadable one (scripts/clinical_framing/reasoning_rollouts.py writes the groups).
+# See agent-docs/models/nemotron-h.md and agent-docs/training-methods/grpo/offline.md.
+# Launch: torchrun --nproc_per_node=2 scripts/training/grpo/offline.py <this config>
+#   (Modal: scripts/clinical_framing/modal_app.py::train_grpo --recipe reasoning)
+
+# --- Model ---
+# The base, or an SFT checkpoint the launcher passes: under PEFT the KL reference is this model with its adapters
+# off, so no second copy loads.
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+moe_balancing: none                   # the release's bias still routes; none leaves it where it ships
+enable_moe_metrics: false             # Nemotron-H's EP layers bypass the metrics hooks
+
+# --- Parallelism (EP=2: one dispatch group, DP=2) ---
+expert_parallel_size: 2               # 128 routed experts -> 64/rank
+fp32_grad_reduce: true                # LoRA-cheap (adapter grads only)
+
+# --- Dataset ---
+# {"prompt": [user], "completions": [[assistant], ...], "rewards": [...]} rows; the launcher replaces this path.
+dataset:
+- data/clinical_framing/grpo_rollouts.jsonl
+
+# --- Offline GRPO Hyperparameters ---
+advantage_method: z_norm
+# reinforce is the sampled policy gradient, -A log p per reply token; min_log_prob stops the push on a
+# negative reply's token once it is under ~5%.
+policy_gradient_formulation: reinforce
+min_log_prob: -3.0
+# Dr. GRPO's denominator, a constant max_completion_length per row: a long reply's tokens weigh no less than a
+# short one's, so the loss itself does not favor either length; only the reward does.
+loss_type: dr_grpo
+kl_beta: 0.04                         # k3 KL to the adapters-off reference, per completion token
+use_chunked_grpo_logprobs: true       # no [tokens x 131k] logits plane
+
+# --- Sequence Lengths ---
+max_prompt_length: 3072               # the longest prompt is ~2.8k tokens; longer ones lose their head
+# The template ends a user turn with the stock thinking-on generation prompt (<think>\n, the ids vLLM sampled
+# after) and renders a reply as its text and <|im_end|>, so a completion is exactly the sampled reply.
+chat_template: jinja-templates/nemotron-h/nemotron-3.5-lightning-thinking-answer.jinja
+force_chat_template: true
+max_completion_length: 4100           # the rollouts' 4,096-token cap and the end of turn
+
+# --- Training ---
+# Batch sizes count rows (one per completion), not groups: the sampler deals a group's rows across micro-batches, DP
+# ranks and steps. That changes no advantage (fixed per whole group) and, within a step, no row's 1/group_size weight
+# (the dapo denominator spans every row of the step); across steps a group's share is equal only approximately.
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 32       # 1 x 32 x 2 GPUs = 64 rows (8 groups) per step
+num_train_epochs: 1.0
+# Off: at EP=2 the LoRA run holds ~31 GB of weights per H200 and one row of at most ~7k tokens fits without
+# recomputing every layer in the backward; two rows ran out of memory on the first step.
+gradient_checkpointing: false
+learning_rate: 3.0e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+# Polyak average of the adapters, written over them before the final save (halo/callbacks/weight_ema.py).
+weight_ema_decay: 0.995
+
+# --- PEFT — the SFT recipe's targets ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+# Attention (6/52 layers)
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+# Mamba (23/52 layers); conv1d stays out: the mixer reads its weight directly.
+- in_proj
+- out_proj
+# Routed experts: peeled to native grouped expert-LoRA inside the EP layers; the router stays frozen.
+- up_proj
+- down_proj
+merge_expert_lora_on_save: true       # fold both halves into the base at the save -> a checkpoint vLLM serves
+
+# --- Output ---
+# No eval split: the readout scores held-out sets on vLLM. Only the final step saves (~59 GiB).
+save_strategy: steps
+save_steps: 100000
+save_total_limit: 1
+save_only_model: true
+output_dir: checkpoints/offline-grpo-nemotron-3.5-lightning-clinical-reasoning-ep2-lora
+generate_eval_examples: false
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- Tokens ---
+# The tokenizer pads with its eos, <|im_end|>; <unk> is the pad id the release's config records, so an export keeps it.
+pad_token: <unk>
