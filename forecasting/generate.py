@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import logging
 import math
@@ -485,7 +486,7 @@ def chat_completion(
             last_error = RuntimeError(f"chat completion HTTP {exc.code}: {detail}")
             if exc.code not in {429, 500, 502, 503} or attempt + 1 == attempts:
                 raise last_error from exc
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, OSError) as exc:
             last_error = exc
             if attempt + 1 == attempts:
                 raise RuntimeError(f"chat completion failed after {attempts} attempts: {exc}") from exc
