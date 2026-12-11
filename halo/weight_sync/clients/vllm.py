@@ -65,6 +65,8 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
     GROUP_HOST_ENV = "VLLM_GROUP_HOST"
     REPORTS_INSTANCE_ID = True
     CHUNK_STAGER = PackedChunkStager
+    # Each chunk packs into a fresh allocation, and the engine answers a declare only once it loaded the chunk.
+    PIPELINES_CHUNKS = True
     PAUSE_ENDPOINT = "/pause"
     # mode=keep resumes in-flight generations under the new weights (the staleness the IS ratio corrects);
     # vLLM's default abort returns each as a fragment with an ordinary stop reason.

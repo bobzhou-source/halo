@@ -54,17 +54,17 @@ def _worker(rank: int, out: str, group_lists: list[list[int]], ahead: int) -> No
     real_hub = gather_module.to_hub_expert_tensors
     gather_module.to_hub_expert_tensors = lambda spec, tensors, *, device: real_hub(spec, tensors, device="cpu")
     trace: list[str] = []
-    real_reduce, real_all_gather = dist.reduce, dist.all_gather_into_tensor
+    real_broadcast, real_all_gather = dist.broadcast, dist.all_gather_into_tensor
 
-    def traced_reduce(tensor, dst, group=None, **kwargs):
-        trace.append(f"reduce:{tensor.numel()}")
-        return real_reduce(tensor, dst=dst, group=group, **kwargs)
+    def traced_broadcast(tensor, src, group=None, **kwargs):
+        trace.append(f"broadcast:{src}:{tensor.numel()}")
+        return real_broadcast(tensor, src=src, group=group, **kwargs)
 
     def traced_all_gather(output, tensor, group=None, **kwargs):
         trace.append(f"all_gather:{tensor.numel()}")
         return real_all_gather(output, tensor, group=group, **kwargs)
 
-    dist.reduce, dist.all_gather_into_tensor = traced_reduce, traced_all_gather
+    dist.broadcast, dist.all_gather_into_tensor = traced_broadcast, traced_all_gather
     group = new_groups(rank, group_lists, PG_TIMEOUT)
     ep_size = len(next(ranks for ranks in group_lists if rank in ranks))
     layers = {f"layers.{i}": _layer(rank, i, group, group, ep_size) for i in range(LAYERS)}
@@ -104,6 +104,7 @@ def test_the_forwarder_receives_the_all_gather_bytes_and_every_peer_runs_the_sam
     assert traces[0] == traces[1] == traces[2] == traces[3]
     assert traces[0], "no collective ran"
     assert not any(entry.startswith("all_gather") for entry in traces[0]), "the sync gathered to every rank"
+    assert not any(entry.startswith("broadcast:0:") for entry in traces[0]), "the forwarder sent its own span"
 
 
 def test_issuing_a_layer_ahead_keeps_the_collective_order(tmp_path):

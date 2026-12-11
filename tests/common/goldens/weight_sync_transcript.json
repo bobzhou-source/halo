@@ -484,7 +484,7 @@
       },
       {
         "step": "update_named_param",
-        "outcome": "HTTPError",
+        "outcome": "ok",
         "requests": [
           "POST /pause?mode=keep timeout=60 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /start_weight_update timeout=60 single-shot retry(total=0,read=False)",
@@ -551,7 +551,7 @@
       },
       {
         "step": "update_named_param",
-        "outcome": "HTTPError",
+        "outcome": "ok",
         "requests": [
           "POST /pause?mode=keep timeout=60 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /start_weight_update timeout=60 single-shot retry(total=0,read=False)",

@@ -399,6 +399,9 @@ class Driver:
     def update_named_param(self) -> None:
         for name, dtype, shape in PAYLOADS[self.scenario.payload]:
             self.client.update_named_param(name, torch.zeros(shape, dtype=dtype))
+        # A pipelined chunk returns before it lands; its request and sends belong to this step's record.
+        for call in self.client._chunk_in_flight or ():
+            call.join(grace=30.0)
 
     def finish_weight_update(self) -> None:
         self.client.finish_weight_update()

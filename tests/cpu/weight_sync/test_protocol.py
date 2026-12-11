@@ -254,8 +254,12 @@ def test_a_mid_stream_abort_leaves_the_engine_paused_and_refuses_the_next_sync(s
     assert client._chunks_sent == 1 and server.update_open, "nothing was streamed — the test is vacuous"
 
     server.status["/update_weights"] = 500
+    # "c" queues the second chunk; its failure lands before "d" declares the third.
+    client.update_named_param("c", torch.zeros(512, dtype=torch.bfloat16))
     with pytest.raises(requests.exceptions.HTTPError, match="500"):
-        client.update_named_param("c", torch.zeros(512, dtype=torch.bfloat16))
+        client.update_named_param("d", torch.zeros(512, dtype=torch.bfloat16))
+    assert server.count("POST /update_weights") == 2, "a chunk was declared after the one the engine refused"
+    assert "after 1 chunk(s)" in client.unusable_reason, client.unusable_reason
     client.abort_weight_update()
 
     assert server.count("POST /resume") == 0, "an engine holding a half-written model was resumed"
@@ -267,6 +271,36 @@ def test_a_mid_stream_abort_leaves_the_engine_paused_and_refuses_the_next_sync(s
         push(client, [("d", torch.zeros(4, dtype=torch.bfloat16))])
     client.close_communicator()
     assert server.paused is True, "close_communicator resumed a server that has to be restarted"
+
+
+def test_a_middle_chunk_lands_while_the_next_is_prepared_and_before_it_is_declared(server, client, monkeypatch):
+    """The trainer prepares the next chunk while the engine loads the last; a declare before the engine answered the
+    last would hand vLLM two receives in an order it does not keep."""
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+
+    def update(name):
+        return lambda: client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
+
+    for name in ("a", "b"):
+        update(name)()
+    assert client._chunks_sent == 1, "the first chunk never landed — wrong scenario"
+
+    server.hold.add("/update_weights")
+    assert run_bounded(update("c"), timeout_s=5.0) == [None], "the second chunk waited for the engine's load"
+    declares_third = threading.Thread(target=update("d"), daemon=True)
+    declares_third.start()
+    declares_third.join(timeout=0.5)
+    assert declares_third.is_alive() and server.count("POST /update_weights") == 2, (
+        "the third chunk was declared before the engine answered the second"
+    )
+    server.release()
+    declares_third.join(timeout=JOIN_TIMEOUT_S)
+    assert not declares_third.is_alive()
+    client.finish_weight_update()
+
+    assert server.count("POST /update_weights") == 4
+    assert server.update_open is False and server.paused is False and client.can_replay_sync
 
 
 def test_a_close_that_fails_after_chunks_landed_leaves_the_engine_paused(server, client, monkeypatch):

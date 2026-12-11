@@ -197,34 +197,37 @@ def gather_cat_to_rank(
     tensor: torch.Tensor, group: dist.ProcessGroup | None, world_size: int, *, dst: int, receive: bool = True
 ) -> torch.Tensor | None:
     """COLLECTIVE over ``group``, which must hold global rank ``dst``: every rank's equal-shaped ``tensor`` concatenated
-    along dim 0 in group-rank order, on ``dst`` only (None elsewhere, and on ``dst`` without ``receive``). Like
-    :func:`gather_on_rank0` it SUM-reduces windows of the bytes over the communicator's existing ring, each rank
-    contributing zeros outside its own span, so the result is bit exact and no rank but ``dst`` holds more than a window.
+    along dim 0 in group-rank order, on ``dst`` only (None elsewhere, and on ``dst`` without ``receive``). Each other
+    rank broadcasts its bytes in windows over the communicator's existing ring, straight into ``dst``'s result, so the
+    result is bit exact, only peers' bytes move and no rank but ``dst`` holds more than a window.
     ``dst`` allocates its result before the collective, so a raise out of it means it never entered and a caller can
     free memory and call again with ``receive=False`` in step with its peers, which discards the result."""
     if world_size <= 1:
         return tensor
     tensor = tensor.contiguous()
-    position = dist.get_rank(group)
+    ranks = list(range(world_size)) if group is None else dist.get_process_group_ranks(group)
+    position, dst_position = ranks.index(dist.get_rank()), ranks.index(dst)
     sends = tensor.view(-1).view(torch.uint8)
-    total = sends.numel() * world_size
-    begin, end = position * sends.numel(), (position + 1) * sends.numel()
-    result = None
-    if receive and dist.get_rank() == dst:
+    span = sends.numel()
+    result = scratch = None
+    if receive and position == dst_position:
         result = torch.empty(
             (tensor.shape[0] * world_size, *tensor.shape[1:]), dtype=tensor.dtype, device=tensor.device
         )
         wire = result.view(-1).view(torch.uint8)
-    else:
-        scratch = torch.empty(min(total, _GATHER_WINDOW_BYTES), dtype=torch.uint8, device=tensor.device)
-    for _ in _gather_windows(
-        sends,
-        begin,
-        end,
-        total,
-        dst=dst,
-        group=group,
-        window_of=lambda start, stop: wire[start:stop] if result is not None else scratch[: stop - start],
-    ):
-        pass
+        wire[position * span : (position + 1) * span].copy_(sends)
+    elif position == dst_position or world_size > 2:
+        scratch = torch.empty(min(span, _GATHER_WINDOW_BYTES), dtype=torch.uint8, device=tensor.device)
+    for source in range(world_size):
+        if source == dst_position:
+            continue
+        for start in range(0, span, _GATHER_WINDOW_BYTES):
+            stop = min(start + _GATHER_WINDOW_BYTES, span)
+            if source == position:
+                window = sends[start:stop]
+            elif result is not None:
+                window = wire[source * span + start : source * span + stop]
+            else:
+                window = scratch[: stop - start]
+            dist.broadcast(window, src=ranks[source], group=group)
     return result

@@ -99,11 +99,12 @@ pinned host memory instead crosses PCIe twice before the NIC sees it: 19–24 GB
 staged on the device (8× B300 nodes over EFA; the vLLM rate measured on vLLM 0.26.0, the SGLang rate
 measured on SGLang 0.5.17).
 
-The sync's expert gather delivers each layer to the forwarding rank alone, over the EP group's ring
-(`gather_cat_to_rank`: SUM-reduced byte windows, bit exact, one window on every other rank), so no other rank
-assembles a layer. A ring reduce moves about as many bytes per link as an all-gather; the gain is the absent assembly
-on peers, the skipped repeat in other EP groups and the overlap with the send. Under deferred DP the EP groups that do
-not hold the forwarding rank join no expert collective, and expert-TP shards still gather across their group. Layer
+The sync's expert gather delivers each layer to the forwarding rank alone, over the EP group
+(`gather_cat_to_rank`: each peer broadcasts its own span in byte windows, bit exact, and peers other than the source
+and the forwarding rank receive into one window of scratch), so no other rank assembles a layer. The gain over an
+all-gather is the absent assembly on peers, the skipped repeat in other EP groups and the overlap with the send. Under
+deferred DP the EP groups that do not hold the forwarding rank join no expert collective, and expert-TP shards still
+gather across their group. Layer
 k+1's gather is issued on a side stream before layer k is forwarded (`HALO_WEIGHT_SYNC_GATHER_AHEAD`, 1 by default, 0
 for strictly in turn), in the same collective order on every rank. Each layer ahead keeps one more assembled layer on
 the forwarding GPU. Gathered checkpoint saves keep the all-rank gather.
@@ -114,7 +115,13 @@ staged copy of it. Each of the last two is the size of that chunk: SGLang's aren
 vLLM's packed buffers. At 397B with the default one layer ahead that is 12.9 + 12.9 + 8.6 + 8.6 GB, calculated from
 the fused bank's 8.6 GB, and 12.9 GB less at `HALO_WEIGHT_SYNC_GATHER_AHEAD=0`.
 vLLM stages a whole chunk before broadcasting it, so a single server also holds one chunk's packed copy; lower
-`HALO_WEIGHT_SYNC_CHUNK_MB` to bound it. The staging is made once per chunk and every server's client broadcasts
+`HALO_WEIGHT_SYNC_CHUNK_MB` to bound it. vLLM's client pipelines its chunks: a chunk after the first returns once
+declared and its broadcast queued, and lands (the engine's reply and the send's drain) before the next chunk is
+declared or the update closes, so the forwarding rank snapshots and stages the next chunk while the engine loads this
+one. That keeps one more chunk's snapshot and packed copy alive, and never puts two declares in flight. A failure of a
+pipelined chunk surfaces at the next chunk or the close with the same verdict as one in turn; the first chunk always
+lands before the sync goes on, so its failure stays replayable. SGLang's client sends in turn: its arena is reused by
+the next chunk. The staging is made once per chunk and every server's client broadcasts
 from that one read-only buffer, in `per_server` and `single_group` alike, so the figure does not grow with the number
 of servers (`halo/weight_sync/staging.py`). A family whose hub split is a reverse converter (Step-3.7) also holds the
 split copies beside the layer.

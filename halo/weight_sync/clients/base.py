@@ -224,6 +224,10 @@ class WeightSyncClientBase(UpdateStream, ABC):
     CHUNK_STAGER: type[ChunkStager]
     # Route that flushes the engine's caches of the old weights where its final chunk carries no flag for it.
     CACHE_FLUSH_ENDPOINT: str | None = None
+    # A chunk after the first returns once declared and queued, and lands before the next chunk is declared or the update
+    # closes, so the trainer prepares the next chunk while the engine loads this one. Needs an engine that takes no
+    # second declare before it answered the first, and a stager whose next chunk never overwrites one still being sent.
+    PIPELINES_CHUNKS = False
     # What an update interrupted mid-stream leaves the engine holding, quoted in the refusal.
     INTERRUPTED_UPDATE_STATE = "a model that is part old weights and part new"
     # The launch flags a preflight refusal names as the remedy.
@@ -288,6 +292,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         self.group_releases_remote_half = False
         self._stager = self.CHUNK_STAGER()
         self._owns_stager = True
+        # The declare and send of a queued chunk not yet landed (:attr:`PIPELINES_CHUNKS`).
+        self._chunk_in_flight: tuple[AsyncCall, AsyncCall] | None = None
         self._reset_transport_state()
         self.check_server(connection_timeout)
 
@@ -685,6 +691,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
     def abort_weight_update(self):
         """Close an update the sync opened but cannot finish and drop the buffer; never raises. Once a chunk went
         out there is no state to return to, so the engine stays paused (:meth:`_mark_unusable`)."""
+        self._settle_chunk_in_flight()
         self.drain_param_buffer()
         self.release_chunk_staging()
         if not self._update_open:
@@ -720,6 +727,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         if self._transport is not None:
             self._release_transport(at_exit=False, peer_gone=True)
             self._transport = None
+        # The release aborted the send, and the declare's server is gone: nothing is left to wait for.
+        self._chunk_in_flight = None
         self._reset_buffer_state()
         atexit.unregister(self.close_communicator)
 
@@ -863,10 +872,39 @@ class WeightSyncClientBase(UpdateStream, ABC):
     def _broadcast_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool) -> None:
         """Declare and broadcast one chunk, returning once the engine has it; ``final`` marks the last. The send runs
         on its own thread: NCCL can hold it in the host with no deadline of its own (an SGLang group creates its
-        communicator inside the first broadcast), and the engine's refusal of the chunk must still be read."""
+        communicator inside the first broadcast), and the engine's refusal of the chunk must still be read. Under
+        :attr:`PIPELINES_CHUNKS` a middle chunk returns once queued; the first lands before returning, so its failure
+        keeps the sync replayable."""
+        self._land_chunk_in_flight()
         self.prepare_chunk_send(chunk)
         declared = self.declare_chunk(chunk, final)
         sent = AsyncCall(partial(self.send_chunk_on_sync_device, chunk), name="the chunk's broadcast")
+        if self.PIPELINES_CHUNKS and self._chunks_sent and not final:
+            self._chunk_in_flight = (declared, sent)
+            return
+        self._complete_chunk(declared, sent)
+
+    def _land_chunk_in_flight(self) -> None:
+        """Wait for a queued chunk to land, if one is in flight. Its failure leaves the chunks before it landed, so
+        the engine is disowned; it was counted when queued, so the count drops back to the chunks the engine took."""
+        if self._chunk_in_flight is None:
+            return
+        (declared, sent), self._chunk_in_flight = self._chunk_in_flight, None
+        try:
+            self._complete_chunk(declared, sent)
+        except BaseException:
+            self._chunks_sent -= 1
+            self._mark_unusable()
+            raise
+
+    def _settle_chunk_in_flight(self) -> None:
+        """:meth:`_land_chunk_in_flight` on a failing path, logging its own failure, as the caller's is the one raised."""
+        try:
+            self._land_chunk_in_flight()
+        except Exception as e:
+            logger.warning(f"The weight-sync chunk still landing on {self.base_url} failed too: {e}")
+
+    def _complete_chunk(self, declared: AsyncCall, sent: AsyncCall) -> None:
         try:
             self._wait_for_chunk(declared, sent)
         except Exception as e:
@@ -994,6 +1032,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
     def _finish_engine_update(self, tail: list[tuple[str, torch.Tensor]]) -> None:
         """Send ``tail`` and close the update; the resume follows."""
         try:
+            self._land_chunk_in_flight()
             self._transmit_chunk(tail, final=True)
             self.release_send_buffers()
             self.end_engine_update(flushed=bool(tail), chunks_landed=self._chunks_sent)

@@ -33,7 +33,8 @@ class UpdateStream(ABC):
 
     @abstractmethod
     def _broadcast_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool) -> None:
-        """Declare and broadcast one chunk, returning once the engine(s) have it; ``final`` marks the last."""
+        """Declare and broadcast one chunk, returning once the engine(s) have it or, where a client pipelines its
+        middle chunks, once it is queued to land before the next; ``final`` marks the last."""
 
     @abstractmethod
     def _finish_engine_update(self, tail: list[tuple[str, torch.Tensor]]) -> None:
