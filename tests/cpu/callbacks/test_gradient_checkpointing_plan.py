@@ -34,6 +34,7 @@ from halo.callbacks.gradient_checkpointing_plan import (
     step_memory_across_ranks,
 )
 from halo.checkpoint.format import RUN_PLAN_FILE
+from halo.configs.sft import SFTScriptArguments
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.entrypoints import script as script_entry
 from halo.entrypoints.script import ScriptContext, configure_balancing_and_build_callbacks
@@ -380,7 +381,7 @@ _CLEAN = PlanContext(
     torch_compile=False,
     trains_on_generated_rollouts=False,
     auto_find_batch_size=False,
-    packed_rows=True,
+    fixed_shape_rows=True,
     multimodal_rows=False,
     ep_group_size=1,
     looped_layers=False,
@@ -399,7 +400,7 @@ _CLEAN = PlanContext(
         {"torch_compile": True},
         {"trains_on_generated_rollouts": True},
         {"auto_find_batch_size": True},
-        {"packed_rows": False},
+        {"fixed_shape_rows": False},
         {"multimodal_rows": True},
         {"looped_layers": True},
     ],
@@ -653,7 +654,7 @@ def test_run_context_refuses_what_the_config_and_trainer_rule_out(tmp_path):
         model=model,
         parallelism_config=ParallelismConfig(),
         trainer_cls=_PlainTrainer,
-        packed_rows=True,
+        fixed_shape_rows=True,
         multimodal_rows=False,
     )
     clean = build(sft(packing=True))
@@ -667,7 +668,7 @@ def test_run_context_refuses_what_the_config_and_trainer_rule_out(tmp_path):
     assert fingerprint["model_type"] == "qwen3_moe" and fingerprint["total_device_bytes"] == 2**30
     refused = {
         # packing: true over a corpus pre-processed unpacked trains padded rows of varying length.
-        "does not pack": build(sft(packing=True), packed_rows=False),
+        "neither packed": build(sft(packing=True), fixed_shape_rows=False),
         "generation": build(sft(packing=True), trainer_cls=_RolloutTrainer),
         "explicit": build(sft(packing=True, gradient_checkpointing_kwargs={"every_n_layers": 2})),
         "offload": build(sft(packing=True, gradient_checkpointing_kwargs={"offload": True})),
@@ -787,7 +788,7 @@ def _builder_worker(rank: int, out_dir: str, case: str):
         model,
         ParallelismConfig(),
         _PlainTrainer,
-        packed_rows=case != "unpacked",
+        fixed_shape_rows=case != "unpacked",
         multimodal_rows=False,
     )
     outcome = {}
@@ -834,7 +835,7 @@ def test_the_builder_agrees_one_plan_input_across_ranks_and_floors_on_an_unfinis
         # Every rank raises, naming the field, instead of resolving a plan for a cluster it does not describe.
         assert all("plan's inputs differs across ranks" in r["error"] and "gpu_model" in r["error"] for r in results)
     else:
-        assert all("refused for this run" in r["error"] and "does not pack" in r["error"] for r in results)
+        assert all("refused for this run" in r["error"] and "neither packed" in r["error"] for r in results)
 
 
 def test_the_builder_needs_a_gpu(tmp_path):
@@ -845,7 +846,7 @@ def test_the_builder_needs_a_gpu(tmp_path):
             _enabled("dense"),
             ParallelismConfig(),
             _PlainTrainer,
-            packed_rows=True,
+            fixed_shape_rows=True,
             multimodal_rows=False,
         )
 
@@ -865,12 +866,12 @@ def test_the_script_hands_the_plan_the_rows_its_caller_names():
     ):
         args = SimpleNamespace(gradient_checkpointing_plan="auto")
         assert configure_balancing_and_build_callbacks(
-            args, "config", "model", context, packed_rows=True, multimodal_rows=True
+            args, "config", "model", context, fixed_shape_rows=True, multimodal_rows=True
         ) == ["plan"]
-        assert build.call_args.kwargs == {"packed_rows": True, "multimodal_rows": True}
+        assert build.call_args.kwargs == {"fixed_shape_rows": True, "multimodal_rows": True}
         # A script that names no rows (every trainer but SFT) hands the plan unpacked text rows, which it refuses.
         configure_balancing_and_build_callbacks(args, "config", "model", context)
-        assert build.call_args.kwargs == {"packed_rows": False, "multimodal_rows": False}
+        assert build.call_args.kwargs == {"fixed_shape_rows": False, "multimodal_rows": False}
         args.gradient_checkpointing_plan = "off"
         assert configure_balancing_and_build_callbacks(args, "config", "model", context) == []
         assert build.call_count == 2
@@ -883,8 +884,16 @@ class _Stop(Exception):
 _TURNS = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
 
 
-def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None = None, vlm: bool = False) -> dict:
-    """The rows ``sft.py:main()`` hands the callback builder; ``preprocessed_packed=None`` keeps the dataset raw."""
+def _sft_main_rows(
+    tmp_path,
+    yaml_body: str,
+    *,
+    preprocessed_packed: bool | None = None,
+    vlm: bool = False,
+    row_lengths: tuple[int, ...] | None = None,
+) -> dict:
+    """The rows ``sft.py:main()`` hands the callback builder; ``preprocessed_packed=None`` keeps the dataset raw, and
+    ``row_lengths`` tokenizes its train rows at those lengths."""
     module = load_script_module("scripts/training/sft.py", "halo_test_sft_checkpointing_plan")
     config_file = tmp_path / "config.yaml"
     config_file.write_text(
@@ -892,7 +901,8 @@ def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None
         f"bf16: false\nuse_cpu: true\nmax_length: {SEQ}\ngradient_checkpointing_plan: auto\n{yaml_body}"
     )
     rows = {"prompt": [_TURNS]}
-    dataset = DatasetDict({"train": Dataset.from_dict(rows), "test": Dataset.from_dict(rows)})
+    train = rows if row_lengths is None else {"input_ids": [[1] * length for length in row_lengths]}
+    dataset = DatasetDict({"train": Dataset.from_dict(train), "test": Dataset.from_dict(rows)})
     runtime = SimpleNamespace(
         parallelism_config=ParallelismConfig(),
         model_source="stub/model",
@@ -904,7 +914,7 @@ def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None
     captured = {}
 
     def build_callbacks(*_args, **kwargs):
-        captured.update(packed_rows=kwargs["packed_rows"], multimodal_rows=kwargs["multimodal_rows"])
+        captured.update(fixed_shape_rows=kwargs["fixed_shape_rows"], multimodal_rows=kwargs["multimodal_rows"])
         raise _Stop
 
     no_op = {
@@ -949,7 +959,7 @@ def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None
 
 
 @pytest.mark.parametrize(
-    ("yaml_body", "preprocessed_packed", "vlm", "packed_rows"),
+    ("yaml_body", "preprocessed_packed", "vlm", "fixed_shape_rows"),
     [
         ("packing: true\n", None, False, True),
         ("", None, False, False),
@@ -960,9 +970,31 @@ def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None
     ],
     ids=["raw_packed", "raw_unpacked", "preprocessed_packed", "preprocessed_unpacked", "vlm"],
 )
-def test_sft_hands_the_plan_the_rows_its_collator_builds(tmp_path, yaml_body, preprocessed_packed, vlm, packed_rows):
+def test_sft_hands_the_plan_the_rows_its_collator_builds(
+    tmp_path, yaml_body, preprocessed_packed, vlm, fixed_shape_rows
+):
     captured = _sft_main_rows(tmp_path, yaml_body, preprocessed_packed=preprocessed_packed, vlm=vlm)
-    assert captured == {"packed_rows": packed_rows, "multimodal_rows": vlm}
+    assert captured == {"fixed_shape_rows": fixed_shape_rows, "multimodal_rows": vlm}
+
+
+@pytest.mark.parametrize(
+    ("row_lengths", "fixed_shape_rows"),
+    [((SEQ, SEQ, SEQ), True), ((SEQ, SEQ - 1, SEQ), False), ((SEQ - 1, SEQ - 1), False)],
+    ids=["all_max_length", "one_short", "all_one_shorter_length"],
+)
+def test_unpacked_rows_all_max_length_take_one_shape(tmp_path, row_lengths, fixed_shape_rows):
+    """Unpacked rows batch to the longest row: only rows all max_length long make every micro-batch the largest."""
+    captured = _sft_main_rows(tmp_path, "", preprocessed_packed=False, row_lengths=row_lengths)
+    assert captured == {"fixed_shape_rows": fixed_shape_rows, "multimodal_rows": False}
+
+
+def test_halo_gradient_checkpointing_plan_sets_the_default_a_config_overrides(monkeypatch):
+    monkeypatch.setenv("HALO_GRADIENT_CHECKPOINTING_PLAN", "auto")
+    assert SFTScriptArguments().gradient_checkpointing_plan == "auto"
+    assert SFTScriptArguments(gradient_checkpointing_plan="off").gradient_checkpointing_plan == "off"
+    monkeypatch.setenv("HALO_GRADIENT_CHECKPOINTING_PLAN", "on")
+    with pytest.raises(ValueError, match="HALO_GRADIENT_CHECKPOINTING_PLAN"):
+        SFTScriptArguments()
 
 
 if __name__ == "__main__":

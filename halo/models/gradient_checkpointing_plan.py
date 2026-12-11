@@ -50,7 +50,7 @@ class PlanContext:
     torch_compile: bool
     trains_on_generated_rollouts: bool
     auto_find_batch_size: bool
-    packed_rows: bool
+    fixed_shape_rows: bool
     multimodal_rows: bool
     ep_group_size: int
     looped_layers: bool
@@ -93,10 +93,11 @@ def refusal_reasons(ctx: PlanContext) -> list[str]:
         reasons.append(
             "auto_find_batch_size answers an OOM by halving the batch mid-run, under a plan measured for the full one"
         )
-    if not ctx.packed_rows:
+    if not ctx.fixed_shape_rows:
         reasons.append(
-            "the collator does not pack the rows, so micro-batches vary in token count and the measured step need "
-            "not be the largest (SFT packs them under packing: true or from a corpus pre-processed packed)"
+            "the rows are neither packed nor all max_length tokens long, so micro-batches vary in token count and "
+            "the measured step need not be the largest (SFT packs them under packing: true or from a corpus "
+            "pre-processed packed)"
         )
     if ctx.multimodal_rows:
         reasons.append("multimodal rows: vision activations do not scale with the measured text shape")

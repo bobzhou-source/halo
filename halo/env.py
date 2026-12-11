@@ -174,6 +174,11 @@ def torch_trace_dir() -> str:
     return data_path("profiling", "torch")
 
 
+def gradient_checkpointing_plan_default() -> str:
+    """Read at config build, so a launcher can plan every run it starts without editing their configs."""
+    return env_str("HALO_GRADIENT_CHECKPOINTING_PLAN", "off")
+
+
 def is_accelerate_fsdp_launch() -> bool:
     return env_flag("ACCELERATE_USE_FSDP")
 

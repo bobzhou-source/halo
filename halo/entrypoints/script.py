@@ -216,12 +216,13 @@ def configure_balancing_and_build_callbacks(
     *,
     generate_callback=None,
     max_seq_len: int | None = None,
-    packed_rows: bool = False,
+    fixed_shape_rows: bool = False,
     multimodal_rows: bool = False,
     teacher_is_student_checkpoint: bool = False,
 ) -> list:
     """COLLECTIVE. Configure MoE balancing for ``context.trainer_cls``'s loss and weight-sync capabilities, then build
-    the callback roster, the checkpointing plan last. ``packed_rows`` and ``multimodal_rows`` describe the collator.
+    the callback roster, the checkpointing plan last. ``fixed_shape_rows`` and ``multimodal_rows`` describe the
+    collator's batches.
     ``teacher_is_student_checkpoint`` warns on a resolved bias update, ``auto`` included."""
     balancing_mode = configure_moe_balancing(
         args,
@@ -248,7 +249,7 @@ def configure_balancing_and_build_callbacks(
                 model,
                 context.parallelism_config,
                 context.trainer_cls,
-                packed_rows=packed_rows,
+                fixed_shape_rows=fixed_shape_rows,
                 multimodal_rows=multimodal_rows,
             )
         )

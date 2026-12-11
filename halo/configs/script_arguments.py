@@ -2,7 +2,7 @@
 script-argument and trainer-config dataclasses mix in."""
 
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, get_args
 
 from huggingface_hub.serialization._base import parse_size_to_int
 from trl import ModelConfig
@@ -17,11 +17,13 @@ from halo.config_validation import (
     require_int,
 )
 from halo.configs.parser import is_null_string
-from halo.env import torch_trace_dir
+from halo.env import gradient_checkpointing_plan_default, torch_trace_dir
 from halo.model_loading.tokenizer_backend import TokenizerBackend
 from halo.models.moe.balancing import BalancingMode
 
 _DEFAULT_PROJECT = "default-project"
+
+GradientCheckpointingPlanMode = Literal["off", "auto"]
 
 DEFAULT_ANSWER_FIELD = "answer"
 
@@ -284,13 +286,14 @@ class CommonScriptArguments(TorchProfilerArguments, CheckpointArguments, ModelLo
             "help": "Freeze the parameters whose full names match these fnmatch patterns, applied after unfreezing."
         },
     )
-    gradient_checkpointing_plan: Literal["off", "auto"] = field(
-        default="off",
+    gradient_checkpointing_plan: GradientCheckpointingPlanMode = field(
+        default_factory=gradient_checkpointing_plan_default,
         metadata={
             "help": "auto: measure one fully checkpointed step, then checkpoint only every k-th text decoder layer "
             "(or none) while the predicted peak fits the device memory budget, one plan for every rank; a "
-            "relaunch into the same output_dir after an unfinished run checkpoints at least one step more. Packed "
-            "SFT rows only; refused under PP, torch_compile, auto_find_batch_size, RL rollouts, multimodal rows, "
+            "relaunch into the same output_dir after an unfinished run checkpoints at least one step more. Unset "
+            "takes HALO_GRADIENT_CHECKPOINTING_PLAN, else off. SFT rows packed or all max_length tokens long "
+            "only; refused under PP, torch_compile, auto_find_batch_size, RL rollouts, multimodal rows, "
             "activation offload, an explicit every_n_layers, model-level checkpointing or gradient_checkpointing "
             "off. "
             "See agent-docs/training-methods/callbacks.md#gradientcheckpointingplancallback."
@@ -394,6 +397,13 @@ class CommonScriptArguments(TorchProfilerArguments, CheckpointArguments, ModelLo
                 f"project_name must be a non-empty string and not a null spelling (it becomes "
                 f"WANDB_PROJECT / CLEARML_PROJECT), got {project!r}. Omit the key — from the YAML "
                 f"and the command line alike — to take this script's own default."
+            )
+        # The parser checks a YAML or CLI value; a default read from HALO_GRADIENT_CHECKPOINTING_PLAN is checked here.
+        if self.gradient_checkpointing_plan not in get_args(GradientCheckpointingPlanMode):
+            raise ValueError(
+                f"gradient_checkpointing_plan must be one of {list(get_args(GradientCheckpointingPlanMode))}, got "
+                f"{self.gradient_checkpointing_plan!r}; check HALO_GRADIENT_CHECKPOINTING_PLAN when the config sets "
+                f"none."
             )
         owner = type(self).__name__
         # One ratio per dataset when a list: 0 empties a dataset and above 1 cannot be drawn without replacement.

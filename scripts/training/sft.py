@@ -3,6 +3,8 @@
 
 import logging
 
+import pyarrow.compute as pc
+from datasets import Dataset
 from trl import SFTConfig
 
 from halo.callbacks.generate_examples import GenerateExamplesCallback
@@ -175,6 +177,18 @@ def _packs_rows(sft_config, metadata) -> bool:
     """A pre-processed corpus as it was baked, since offline-packed rows still need the packing collator's per-document
     position_ids; a raw one as ``packing`` says."""
     return metadata.packed if metadata is not None else sft_config.packing
+
+
+def _has_fixed_shape_rows(sft_config, metadata, train_dataset) -> bool:
+    """Packed rows, or tokenized rows all ``max_length`` tokens long: either way every micro-batch takes one shape.
+    Reads the lengths from the Arrow offsets, so a large corpus costs no row decode."""
+    if _packs_rows(sft_config, metadata):
+        return True
+    if not isinstance(train_dataset, Dataset) or "input_ids" not in train_dataset.column_names:
+        return False
+    lengths = pc.list_value_length(train_dataset.data.column("input_ids"))
+    bounds = pc.min_max(lengths)
+    return bounds["min"].as_py() == bounds["max"].as_py() == sft_config.max_length
 
 
 def _flat_text_collator(
@@ -509,7 +523,7 @@ def main():
         model,
         context,
         generate_callback=generate_callback,
-        packed_rows=_packs_rows(sft_config, metadata),
+        fixed_shape_rows=_has_fixed_shape_rows(sft_config, metadata, train_dataset),
         multimodal_rows=is_vlm,
     )
     if token_run:

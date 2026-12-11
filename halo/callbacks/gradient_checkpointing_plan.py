@@ -232,10 +232,11 @@ def build_plan_context(
     parallelism_config: ParallelismConfig,
     trainer_cls: type,
     *,
-    packed_rows: bool,
+    fixed_shape_rows: bool,
     multimodal_rows: bool,
 ) -> PlanContext:
-    """The refusal facts of this run, ``packed_rows`` and ``multimodal_rows`` as its collator builds them."""
+    """The refusal facts of this run, ``fixed_shape_rows`` (every micro-batch takes one shape) and
+    ``multimodal_rows`` as its collator builds them."""
     gc_kwargs = training_config.gradient_checkpointing_kwargs or {}
     return PlanContext(
         num_layers=len(plan_layers(model)),
@@ -246,7 +247,7 @@ def build_plan_context(
         torch_compile=bool(training_config.torch_compile),
         trains_on_generated_rollouts=trainer_cls.SYNCS_TO_EXTERNAL_GENERATOR,
         auto_find_batch_size=bool(training_config.auto_find_batch_size),
-        packed_rows=packed_rows,
+        fixed_shape_rows=fixed_shape_rows,
         multimodal_rows=multimodal_rows,
         ep_group_size=parallelism_config.ep_group_size,
         looped_layers=is_looped(model.config),
@@ -352,11 +353,12 @@ def build_gradient_checkpointing_plan_callback(
     parallelism_config: ParallelismConfig,
     trainer_cls: type,
     *,
-    packed_rows: bool,
+    fixed_shape_rows: bool,
     multimodal_rows: bool,
 ) -> GradientCheckpointingPlanCallback:
     """COLLECTIVE: the callback, floored by the record in ``output_dir`` and budgeted on the world's smallest device.
-    Raises ``ValueError`` with every reason the run cannot take a plan, and on every rank when fingerprints differ."""
+    Raises ``ValueError`` with every reason the run cannot take a plan, and on every rank when fingerprints differ.
+    ``fixed_shape_rows`` holds only where it holds on every rank, as each rank may read only its own shard."""
     if not torch.cuda.is_available():
         raise ValueError("gradient_checkpointing_plan: auto measures CUDA allocator readings and needs a GPU.")
     context = build_plan_context(
@@ -364,7 +366,7 @@ def build_gradient_checkpointing_plan_callback(
         model,
         parallelism_config,
         trainer_cls,
-        packed_rows=packed_rows,
+        fixed_shape_rows=rank_min([int(fixed_shape_rows)])[0] == 1,
         multimodal_rows=multimodal_rows,
     )
     reject_unplannable_run(context)
