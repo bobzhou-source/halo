@@ -9,7 +9,6 @@ import threading
 import pytest
 import torch
 
-import halo.weight_sync.pool as pool_module
 import halo.weight_sync.staging as staging_module
 from halo.weight_sync.chunking import resolve_sync_device
 from halo.weight_sync.clients.server_calls import AsyncCall
@@ -17,7 +16,7 @@ from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
 from halo.weight_sync.pool import WeightSyncPool
 from halo.weight_sync.staging import ChunkStager, StagedChunk
-from tests.common.weight_sync import push
+from tests.common.weight_sync import push, set_chunk_budget
 
 _BUDGET = 4096
 # Three bf16 tensors of 1,500 bytes fill a chunk's budget, so six make two chunks and a tail.
@@ -94,7 +93,7 @@ def _recording_client_class(engine: str, sightings: _Sightings) -> type:
 def _push_through_pool(engine: str, servers: int, monkeypatch, *, shared: bool = True) -> _Sightings:
     sightings = _Sightings()
     with monkeypatch.context() as patch:
-        patch.setattr(pool_module, "WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
+        set_chunk_budget(patch.setattr, _BUDGET)
         patch.setattr(staging_module, "WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
         for stager_class in (staging_module.PackedChunkStager, staging_module.ArenaChunkStager):
             patch.setattr(stager_class, "_stage", _counting(stager_class._stage, sightings))

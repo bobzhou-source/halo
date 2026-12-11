@@ -24,7 +24,6 @@ import torch
 from urllib3.util.retry import Retry
 
 from halo.weight_sync import staging
-from halo.weight_sync.clients import base as client_base
 from halo.weight_sync.clients import sglang as sglang_client
 from halo.weight_sync.clients import vllm as vllm_client
 from halo.weight_sync.clients.base import WeightSyncClientBase
@@ -33,6 +32,7 @@ from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
 from halo.weight_sync.transport import rendezvous
 from tests.common.fake_engines import CALL_ID_HEADER, FakeEngineServer, fake_server_class
 from tests.common.goldens import regen_main
+from tests.common.weight_sync import chunk_budget_owners
 
 GOLDEN_PATH = Path(__file__).with_suffix(".json")
 # Small enough that the dense and MoE payloads stream in several chunks.
@@ -444,8 +444,9 @@ class Driver:
             patch.dict(os.environ),
             patch.object(atexit, "register", register),
             patch.object(atexit, "unregister", unregister),
-            # The staging arena is sized by the budget it binds by name.
-            *(patch.object(module, "WEIGHT_SYNC_CHUNK_BYTES", CHUNK_BYTES) for module in (client_base, staging)),
+            # The staging arena is sized by the budget it binds by name; clients and pools read their class's.
+            patch.object(staging, "WEIGHT_SYNC_CHUNK_BYTES", CHUNK_BYTES),
+            *(patch.object(owner, "CHUNK_BYTES", CHUNK_BYTES) for owner in chunk_budget_owners()),
             *self.engine.transport_patches(transport),
         ]
         with ExitStack() as stack:

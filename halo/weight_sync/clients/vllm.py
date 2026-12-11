@@ -13,7 +13,7 @@ from transformers import Qwen4MoeTextConfig
 
 from halo.env import parse_flag
 from halo.models.moe.family_specs import INKLING2, INKLING2_ATTENTION_LINEARS, MUSE_SPARK
-from halo.weight_sync.chunking import describe_chunk
+from halo.weight_sync.chunking import describe_chunk, resolve_chunk_budget
 from halo.weight_sync.clients.base import (
     CLEANUP_TIMEOUT_S,
     GENERATION_PROBE_TIMEOUT_S,
@@ -65,6 +65,9 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
     GROUP_HOST_ENV = "VLLM_GROUP_HOST"
     REPORTS_INSTANCE_ID = True
     CHUNK_STAGER = PackedChunkStager
+    # Each chunk is one update RPC, which ends in a device synchronize and overlaps nothing with the next, so a budget
+    # of several packed buffers keeps the engine receiving one buffer while it loads the one before.
+    CHUNK_BYTES = resolve_chunk_budget(4096)
     # Each chunk packs into a fresh allocation, and the engine answers a declare only once it loaded the chunk.
     PIPELINES_CHUNKS = True
     PAUSE_ENDPOINT = "/pause"

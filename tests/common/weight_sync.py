@@ -56,6 +56,24 @@ def offline_client[Client: WeightSyncClientBase](
         return client_class(base_url=base_url, **kwargs)
 
 
+def chunk_budget_owners() -> list[type[WeightSyncClientBase]]:
+    """Every client class that sets its own ``CHUNK_BYTES``, which its clients and pools read."""
+    owners, pending = [], [WeightSyncClientBase]
+    while pending:
+        client_class = pending.pop()
+        if "CHUNK_BYTES" in vars(client_class):
+            owners.append(client_class)
+        pending.extend(client_class.__subclasses__())
+    return owners
+
+
+def set_chunk_budget(setter: Callable[[object, str, int], object], nbytes: int) -> None:
+    """Give every engine's clients and pools a chunk budget of ``nbytes`` through ``setter`` (``monkeypatch.setattr``,
+    or ``setattr`` in a worker process)."""
+    for client_class in chunk_budget_owners():
+        setter(client_class, "CHUNK_BYTES", nbytes)
+
+
 def run_bounded(fn: Callable[[], object], timeout_s: float) -> list[BaseException | None]:
     """``[None]`` once ``fn`` returned, ``[error]`` once it raised, ``[]`` while it still runs after ``timeout_s``: a
     call that never returns is the defect under test, and ``pytest-timeout`` is not in the image."""

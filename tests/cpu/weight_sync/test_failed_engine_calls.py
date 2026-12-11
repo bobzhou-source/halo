@@ -12,14 +12,13 @@ import requests
 from torch import nn
 
 from halo.trainers.grpo.rollout.weight_push import sync_weights_to_client
-from halo.weight_sync import pool as pool_module
 from halo.weight_sync.clients import base as client_base
 from halo.weight_sync.clients import sglang as sglang_client
 from halo.weight_sync.clients import vllm as vllm_client
 from halo.weight_sync.clients.server_calls import AsyncCall
 from halo.weight_sync.pool import WeightSyncPool
 from tests.common.fake_engines import SGLANG_NO_SESSION, FakeEngineServer
-from tests.common.weight_sync import run_bounded
+from tests.common.weight_sync import run_bounded, set_chunk_budget
 from tests.common.weight_sync_ring import FakeRing, fake_servers, ring_client_class
 
 _ENGINES = ["sglang", "vllm"]
@@ -61,7 +60,7 @@ def short_bounds(monkeypatch):
 def chunks(request, monkeypatch) -> int:
     """How many chunks a push sends: the tail alone, or a first chunk flushed mid-push ahead of the tail."""
     if request.param == 2:
-        monkeypatch.setattr(pool_module, "WEIGHT_SYNC_CHUNK_BYTES", _TWO_CHUNK_BUDGET)
+        set_chunk_budget(monkeypatch.setattr, _TWO_CHUNK_BUDGET)
     return request.param
 
 

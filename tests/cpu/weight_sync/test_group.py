@@ -19,7 +19,7 @@ from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.group import WeightSyncGroup
 from halo.weight_sync.pool import WeightSyncPool
 from tests.common.fake_engines import SGLANG_NO_SESSION, FakeSGLangServer, engine_reply
-from tests.common.weight_sync import Wire, offline_client
+from tests.common.weight_sync import Wire, offline_client, set_chunk_budget
 from tests.common.weight_sync_ring import FakeRing, fake_servers, ring_client_class
 from tests.cpu.weight_sync.test_pool import _bare_pool
 
@@ -95,7 +95,7 @@ def test_every_join_carries_its_block_and_the_ranks_are_exactly_the_group(rig, e
 
 @pytest.mark.parametrize("engine", _ENGINES)
 def test_a_push_declares_every_chunk_on_every_server_and_sends_each_once(rig, engine, monkeypatch):
-    monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
+    set_chunk_budget(monkeypatch.setattr, _BUDGET)
     pool, servers, ring = rig(engine, [1, 2, 1])
     pool.init_communicator("cpu")
 
@@ -319,7 +319,7 @@ def test_a_resume_that_keeps_failing_after_a_good_push_is_retried_three_times_th
 
 
 def test_a_chunk_is_paced_by_the_slowest_server(rig, monkeypatch):
-    monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
+    set_chunk_budget(monkeypatch.setattr, _BUDGET)
     pool, servers, ring = rig("vllm", [1, 1])
     pool.init_communicator("cpu")
     servers[1].hold.add("/update_weights")
@@ -526,7 +526,7 @@ def test_a_group_whose_formation_fails_is_closed_and_the_pool_can_form_it_again(
 
 @pytest.mark.parametrize("engine", _ENGINES)
 def test_a_chunk_flush_that_fails_drops_the_buffer_and_leaves_the_pool_abortable(rig, engine, monkeypatch):
-    monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
+    set_chunk_budget(monkeypatch.setattr, _BUDGET)
     pool, servers, _ = rig(engine, [1, 1])
     pool.init_communicator("cpu")
     _fail_declare(engine, servers[1])

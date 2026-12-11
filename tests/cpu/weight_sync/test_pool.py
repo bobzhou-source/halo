@@ -15,7 +15,7 @@ from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
 from halo.weight_sync.pool import WeightSyncPool
 from halo.weight_sync.staging import PackedChunkStager
-from tests.common.weight_sync import ServerlessSGLangClient, Wire, offline_client
+from tests.common.weight_sync import ServerlessSGLangClient, Wire, offline_client, set_chunk_budget
 
 _BUDGET = 4096
 
@@ -111,6 +111,7 @@ def test_pool_stages_shared_snapshots_on_its_normalized_device(monkeypatch):
     class _StubClient:
         BACKEND_NAME = "stub"
         CHUNK_STAGER = PackedChunkStager
+        CHUNK_BYTES = 4096
 
         def __init__(self, base_url, group_port, connection_timeout, group_host=None):
             self._param_buffer: list = []
@@ -161,7 +162,7 @@ def test_pool_shared_snapshot_is_immutable_copy():
 
 def test_pool_releases_a_chunks_snapshots_once_every_server_sent_it(monkeypatch):
     """The pool keeps no store of its own, so a reference kept anywhere would grow the staged footprint."""
-    monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", 4096)
+    set_chunk_budget(monkeypatch.setattr, 4096)
     pool, clients = _bare_pool(2, wires=[Wire(retain=False), Wire(retain=False)])
     refs: list[weakref.ref] = []
 
@@ -177,7 +178,7 @@ def test_pool_releases_a_chunks_snapshots_once_every_server_sent_it(monkeypatch)
 
 def test_no_server_is_quiesced_until_a_chunk_is_ready_to_send(monkeypatch):
     """Every server stops serving while its update is open, so assembling a chunk must not open one."""
-    monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", 4096)
+    set_chunk_budget(monkeypatch.setattr, 4096)
     wires = [Wire(), Wire()]
     pool, _clients = _bare_pool(2, wires=wires)
 
@@ -194,7 +195,7 @@ def test_no_server_is_quiesced_until_a_chunk_is_ready_to_send(monkeypatch):
 
 def test_the_pool_refuses_an_unsyncable_param_before_any_server_gets_the_pending_chunk(monkeypatch):
     """The pool snapshots for its clients, so their own check never runs."""
-    monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
+    set_chunk_budget(monkeypatch.setattr, _BUDGET)
     wires = [Wire(), Wire()]
     pool, clients = _bare_pool(2, wires=wires)
     pool.update_named_param("w", torch.zeros(_BUDGET // 4, dtype=torch.float32))
@@ -232,7 +233,7 @@ def test_pool_flush_failure_isolation():
 def test_a_server_that_already_streamed_a_chunk_is_not_retried(monkeypatch):
     """The trainer keeps no copy of what went out, so a re-flush would hand the fresh engine the tail alone: a model
     part old and part new that still answers /health."""
-    monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", 4096)
+    set_chunk_budget(monkeypatch.setattr, 4096)
     wire = Wire()
     pool, clients = _bare_pool(1, wires=[wire])
     reconnects = []
@@ -271,7 +272,7 @@ def test_a_server_that_failed_before_streaming_is_still_retried(monkeypatch):
 
 def test_a_later_sync_that_fails_before_opening_is_still_retried(monkeypatch):
     """A finished sync's chunks say nothing about the next one, which has not touched the engine."""
-    monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", 4096)
+    set_chunk_budget(monkeypatch.setattr, 4096)
     wire = Wire()
     pool, clients = _bare_pool(1, wires=[wire])
     reconnects = []

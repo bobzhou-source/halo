@@ -1,4 +1,4 @@
-"""Pack weights into ~1GB buffers and broadcast each as one NCCL op, alternating CUDA streams (the wire format is
+"""Pack weights into 512 MiB buffers and broadcast each as one NCCL op, rotating over CUDA streams (the wire format is
 vendored from vLLM v0.18.0, Apache-2.0), and the send-buffer bookkeeping the staging shares: the caching allocator
 reuses a block only for the stream that allocated it and knows another stream's reads only once recorded."""
 
@@ -9,8 +9,10 @@ import torch
 from halo.weight_sync.transport.bounded_waits import CHUNK_SYNC_TIMEOUT_S, bounded_stream_sync
 from halo.weight_sync.transport.pynccl import PyNcclCommunicator
 
-PACKED_BUFFER_BYTES = 1024 * 1024 * 1024
-PACKED_NUM_BUFFERS = 2
+# A buffer closes once past this, so a tensor above it goes uncopied; the engine receives a buffer while it loads the
+# ones before it, up to PACKED_NUM_BUFFERS in flight.
+PACKED_BUFFER_BYTES = 512 * 1024 * 1024
+PACKED_NUM_BUFFERS = 3
 
 
 def allocate_send_buffer(

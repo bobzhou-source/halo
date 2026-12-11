@@ -10,14 +10,12 @@ import pytest
 import torch
 import torch.nn as nn
 
-import halo.weight_sync.clients.base as base_module
-import halo.weight_sync.pool as pool_module
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.trainers.grpo.environmental.trainer import DistributedAsyncEnvironmentalGRPOTrainer
 from halo.trainers.grpo.rollout.weight_push import sync_trainer_weights, sync_weights_to_client
 from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.pool import WeightSyncPool
-from tests.common.weight_sync import ServerlessSGLangClient, Wire, offline_client
+from tests.common.weight_sync import ServerlessSGLangClient, Wire, offline_client, set_chunk_budget
 
 # Each projection is a 2x2 bf16 weight, 8 bytes: a 16-byte budget holds two, so the cut falls between
 # the halves of the pair and only the scoped groups keep it whole.
@@ -76,8 +74,7 @@ def _sglang_pool(num_servers: int) -> WeightSyncPool:
 
 @pytest.fixture(autouse=True)
 def _two_params_per_chunk(monkeypatch):
-    for module in (base_module, pool_module):  # a client's own budget, and the pool's
-        monkeypatch.setattr(module, "WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
+    set_chunk_budget(monkeypatch.setattr, _BUDGET)
 
 
 def test_the_streamed_push_does_not_refuse_a_model_without_q_a_proj():

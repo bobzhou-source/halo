@@ -13,9 +13,8 @@ import torch
 from halo.weight_sync.chunking import snapshot_to_sync_device
 from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
-from halo.weight_sync.transport.packed_broadcast import PACKED_BUFFER_BYTES
 from tests.common.repo import probe_findings
-from tests.common.weight_sync import Wire, offline_client, push
+from tests.common.weight_sync import Wire, offline_client, push, set_chunk_budget
 
 _BUDGET = 4096
 
@@ -107,7 +106,7 @@ def test_the_snapshot_is_taken_after_the_flush():
 def test_snapshot_residency_never_exceeds_one_chunk(monkeypatch):
     """Counted through weak references, so a snapshot the client still holds anywhere is counted. The engine side
     copies what it receives and keeps no reference (``retain=False``), as a real one does."""
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 4096)
+    set_chunk_budget(monkeypatch.setattr, 4096)
     param_bytes, num_params, budget = 512, 10, 4096
     client = _bare_client(Wire(retain=False))
     refs: list[weakref.ref] = []
@@ -127,7 +126,7 @@ def test_snapshot_residency_never_exceeds_one_chunk(monkeypatch):
 
 
 def test_streaming_sends_every_param_once_in_order(monkeypatch):
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 4096)
+    set_chunk_budget(monkeypatch.setattr, 4096)
     wire = Wire()
     client = _bare_client(wire)
     names = [f"w{index}" for index in range(10)]
@@ -157,7 +156,7 @@ def test_a_sync_that_fits_in_one_chunk_still_opens_and_closes_one_update():
 def test_chunks_are_cut_before_the_budget_is_exceeded(monkeypatch):
     """Cutting after the budget is reached costs up to a second budget of snapshot device memory, and the same
     overshoot in the receive buffers the engine allocates for every declared name before the first byte."""
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 4096)
+    set_chunk_budget(monkeypatch.setattr, 4096)
     budget, oversize = 4096, 4096 + 512
     wire = Wire()
     client = _bare_client(wire)
@@ -177,7 +176,7 @@ def test_chunks_are_cut_before_the_budget_is_exceeded(monkeypatch):
 def test_sglang_declares_one_request_per_chunk(monkeypatch):
     """The engine allocates ``torch.empty`` for every declared name before receiving any. A second budget in the
     client would re-split chunks, each fragment its own ``/update_weights_from_distributed`` declare and round-trip."""
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 4096)
+    set_chunk_budget(monkeypatch.setattr, 4096)
     client = offline_client(SGLangWeightSyncClient)
     declares: list[list[str]] = []
     client._start_engine_update = lambda: None
@@ -194,18 +193,21 @@ def test_sglang_declares_one_request_per_chunk(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"), [(None, PACKED_BUFFER_BYTES), ("2048", 2 * 2**30), ("0", PACKED_BUFFER_BYTES)]
+    ("value", "vllm", "sglang"), [(None, 4 * 2**30, 2**30), ("2048", 2 * 2**30, 2 * 2**30), ("0", 4 * 2**30, 2**30)]
 )
-def test_the_chunk_budget_is_read_once_from_the_env_in_megabytes(monkeypatch, value, expected):
-    """The default is the transport's own packed buffer, the size a chunk is re-packed into on the way out.
-    Read in a fresh interpreter, since the module latches it."""
+def test_the_chunk_budget_is_read_once_from_the_env_in_megabytes(monkeypatch, value, vllm, sglang):
+    """Set, it binds every engine; unset, each keeps its own: a vLLM chunk is one RPC that overlaps nothing with the
+    next, so it spans several packed buffers. Read in a fresh interpreter, since the classes latch it."""
     if value is None:
         monkeypatch.delenv("HALO_WEIGHT_SYNC_CHUNK_MB", raising=False)
     else:
         monkeypatch.setenv("HALO_WEIGHT_SYNC_CHUNK_MB", value)
-    script = "import halo.weight_sync.chunking as c; print('CHUNK_BYTES:' + str(c.WEIGHT_SYNC_CHUNK_BYTES))"
-    [budget] = probe_findings(script, "CHUNK_BYTES:")
-    assert int(budget) == expected
+    script = (
+        "from halo.weight_sync.clients.sglang import SGLangWeightSyncClient as s; "
+        "from halo.weight_sync.clients.vllm import VLLMWeightSyncClient as v; "
+        "print(f'CHUNK_BYTES:{v.CHUNK_BYTES}|{s.CHUNK_BYTES}')"
+    )
+    assert probe_findings(script, "CHUNK_BYTES:") == [str(vllm), str(sglang)]
 
 
 if __name__ == "__main__":

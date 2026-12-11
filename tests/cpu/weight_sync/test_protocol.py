@@ -33,7 +33,7 @@ from halo.weight_sync.transport.pynccl import PyNcclCommunicator, UniqueIdStore
 from halo.weight_sync.transport.rendezvous import RendezvousListener
 from tests.common.fake_engines import FakeSGLangServer, FakeVLLMServer, fake_server_class
 from tests.common.ports import free_port
-from tests.common.weight_sync import offline_client, push, run_bounded
+from tests.common.weight_sync import offline_client, push, run_bounded, set_chunk_budget
 
 # Well above the client deadlines each test monkeypatches down, so a block is observed, not waited out.
 JOIN_TIMEOUT_S = 30.0
@@ -197,7 +197,8 @@ def test_failed_start_weight_update_is_closed(server, client, monkeypatch):
 
 def test_start_weight_update_read_timeout_is_closed(server, client, monkeypatch):
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
-    real_request = requests.request
+    session = client._single_shot_session
+    real_request = session.request
 
     def timing_out_request(method, url, *args, **kwargs):
         if url.endswith("/start_weight_update"):
@@ -205,7 +206,7 @@ def test_start_weight_update_read_timeout_is_closed(server, client, monkeypatch)
             raise requests.exceptions.ReadTimeout("simulated lost reply")
         return real_request(method, url, *args, **kwargs)
 
-    monkeypatch.setattr(requests, "request", timing_out_request)
+    monkeypatch.setattr(session, "request", timing_out_request)
 
     with pytest.raises(requests.exceptions.ReadTimeout):
         push(client, [("w", torch.zeros(4, dtype=torch.bfloat16))])
@@ -247,7 +248,7 @@ def test_a_mid_stream_abort_leaves_the_engine_paused_and_refuses_the_next_sync(s
     """The engine holds neither policy, and the layerwise reload materializes a layer straddling the boundary from
     uninitialized storage, waiting for a rest that never arrives. Resuming serves that behind a 200 ``/health``."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+    set_chunk_budget(monkeypatch.setattr, 512)
 
     for name in ("a", "b"):  # 1 KiB each: the second crosses the budget, so the first chunk goes out
         client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
@@ -277,7 +278,7 @@ def test_a_middle_chunk_lands_while_the_next_is_prepared_and_before_it_is_declar
     """The trainer prepares the next chunk while the engine loads the last; a declare before the engine answered the
     last would hand vLLM two receives in an order it does not keep."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+    set_chunk_budget(monkeypatch.setattr, 512)
 
     def update(name):
         return lambda: client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
@@ -412,7 +413,7 @@ def test_a_resume_that_never_lands_raises_naming_the_server(server, client, monk
 def test_a_failed_tail_chunk_after_a_streamed_one_is_not_resumed(server, client, monkeypatch):
     """The close resumes the engine in a ``finally``, so the verdict has to be taken where the chunk fails."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+    set_chunk_budget(monkeypatch.setattr, 512)
 
     for name in ("a", "b"):
         client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
@@ -433,7 +434,7 @@ def test_an_abort_before_any_chunk_still_closes_and_resumes_the_server(server, c
     """With nothing on the wire the engine still holds its weights; left quiesced it refuses every later sync and
     queues every rollout."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+    set_chunk_budget(monkeypatch.setattr, 512)
     server.status["/update_weights"] = 500
 
     client.update_named_param("a", torch.zeros(512, dtype=torch.bfloat16))
@@ -472,7 +473,7 @@ def test_a_dropped_tail_after_a_streamed_chunk_is_not_resumed(server, client, mo
     """The engine holds the earlier chunks and its old weights for the rest, the same mixed model, so the close must
     not resume it."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
-    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+    set_chunk_budget(monkeypatch.setattr, 512)
 
     for name in ("a", "b"):
         client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))

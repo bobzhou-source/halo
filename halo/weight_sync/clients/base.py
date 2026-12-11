@@ -222,6 +222,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
     MODEL_RANK_FACTS: tuple[str, ...]
     # How this engine's chunks are staged for its broadcast.
     CHUNK_STAGER: type[ChunkStager]
+    # Bytes of one chunk (:func:`resolve_chunk_budget`).
+    CHUNK_BYTES = WEIGHT_SYNC_CHUNK_BYTES
     # Route that flushes the engine's caches of the old weights where its final chunk carries no flag for it.
     CACHE_FLUSH_ENDPOINT: str | None = None
     # A chunk after the first returns once declared and queued, and lands before the next chunk is declared or the update
@@ -263,6 +265,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         adapter = HTTPAdapter(max_retries=retry_policy)
         self._session.mount("http://", adapter)
         self._session.mount("https://", adapter)
+        # No retries, for the blocking engine RPCs; keeping its connections saves a connect per chunk.
+        self._single_shot_session = requests.Session()
 
         parsed = urlparse(base_url)
         if not parsed.hostname:
@@ -409,7 +413,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
             if retry:
                 resp = self._session.request(method, url, timeout=timeout, **kwargs)
             else:
-                resp = requests.request(method, url, timeout=timeout, **kwargs)
+                resp = self._single_shot_session.request(method, url, timeout=timeout, **kwargs)
         except requests.exceptions.ConnectionError as e:
             # A body that stalls after the headers surfaces as a ConnectionError wrapping urllib3's read timeout,
             # which no bounded wait would name as an expiry.
@@ -682,7 +686,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
             weights,
             device=self.sync_device,
             buffered_bytes=self._buffered_bytes,
-            budget=WEIGHT_SYNC_CHUNK_BYTES,
+            budget=self.CHUNK_BYTES,
             flush=self.flush_chunk,
             owned=owned,
         )
@@ -734,6 +738,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
 
     def close_http_session(self) -> None:
         self._session.close()
+        self._single_shot_session.close()
 
     def _served_model_cards(self) -> list[dict]:
         return list(self.request("GET", "/v1/models", retry=True, timeout=HTTP_PROBE_TIMEOUT_S).json().get("data", []))

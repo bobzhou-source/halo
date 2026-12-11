@@ -20,13 +20,13 @@ from halo.models.moe.expert_layout import ExpertLayout, ExpertLayoutKind
 from halo.models.moe.family_specs import MoEFamilySpec
 from halo.runtime.consensus import DeferredRankFailure
 from halo.trainers.grpo.rollout.weight_push import _send_ep_expert_weights, sync_weights_to_client
-from halo.weight_sync import pool as pool_module
 from halo.weight_sync.clients import base as client_base
 from halo.weight_sync.clients import sglang as sglang_client
 from halo.weight_sync.clients import vllm as vllm_client
 from halo.weight_sync.pool import WeightSyncPool
 from tests.common.ep_stubs import ReadyGatherMixin
 from tests.common.gloo import new_groups, run_gloo_ranks
+from tests.common.weight_sync import set_chunk_budget
 from tests.common.weight_sync_ring import FakeRing, fake_servers, ring_client_class
 
 WORLD_SIZE = 2
@@ -157,7 +157,7 @@ def _held_send_worker(rank: int, tmp_dir: str, engine: str, chunk_budget: int | 
     for module in (client_base, sglang_client, vllm_client):
         module.CLEANUP_TIMEOUT_S = 2
     if chunk_budget is not None:
-        pool_module.WEIGHT_SYNC_CHUNK_BYTES = chunk_budget
+        set_chunk_budget(setattr, chunk_budget)
     model = _ShardedPolicy(init_device_mesh("cpu", (WORLD_SIZE,)))
     ring = FakeRing(ready=False, abortable=False)
     pool, servers = None, []

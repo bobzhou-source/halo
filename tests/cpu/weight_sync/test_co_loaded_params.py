@@ -5,11 +5,10 @@ so a half arriving without the other is dropped without error, and a chunk bound
 import pytest
 import torch
 
-import halo.weight_sync.clients.base as base_module
 from halo.weight_sync.chunking import declared_co_load_groups, split_co_loaded
 from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
-from tests.common.weight_sync import Wire, offline_client, push
+from tests.common.weight_sync import Wire, offline_client, push, set_chunk_budget
 
 GROUPS = (("self_attn.q_a_proj.weight", "self_attn.kv_a_proj_with_mqa.weight"),)
 # Four bf16 elements: 8 bytes each, so a budget of 16 holds two.
@@ -61,7 +60,7 @@ def test_a_suffix_claims_a_name_only_at_a_module_boundary():
 
 @pytest.fixture
 def streamed(monkeypatch) -> tuple[SGLangWeightSyncClient, Wire]:
-    monkeypatch.setattr(base_module, "WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
+    set_chunk_budget(monkeypatch.setattr, _BUDGET)
     wire = Wire()
     return wire.attach(offline_client(SGLangWeightSyncClient)), wire
 
@@ -139,7 +138,7 @@ def test_a_bf16_weight_and_a_name_that_only_ends_alike_are_not_pairs():
 
 
 def test_a_budget_cut_between_a_weight_and_its_scale_moves_the_pair_whole(monkeypatch):
-    monkeypatch.setattr(base_module, "WEIGHT_SYNC_CHUNK_BYTES", 16)
+    set_chunk_budget(monkeypatch.setattr, 16)
     wire = Wire()
     client = wire.attach(offline_client(VLLMWeightSyncClient))
     other = (_layer(1, "k_proj"), _param())
