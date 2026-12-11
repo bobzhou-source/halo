@@ -8,10 +8,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from forecasting.prompts import EVIDENCE_HEADER
 from forecasting.rewards import (
     NEUTRAL_SECONDARY,
     TIE_DELTA,
     build_offline_grpo_rows,
+    evidence_mix,
+    has_evidence,
     lexicographic_rewards,
     main,
     merge_secondary_scores,
@@ -251,6 +254,27 @@ def test_merge_averages_the_terms_that_scored_and_falls_back_to_neutral(tmp_path
     main(["merge", "--scores", *paths, "--weights", "1", "3", "--out", str(out)])
     rows = {row["id"]: row["scores"] for row in map(json.loads, out.read_text(encoding="utf-8").splitlines())}
     assert rows["a"] == pytest.approx(merged["a"])
+
+
+def _mix_rollout(item_id: str, evidence: bool) -> dict:
+    user = f"Question {item_id}\n\n{EVIDENCE_HEADER}\n[1] x" if evidence else f"Question {item_id}"
+    return {"id": item_id, "prompt": [{"role": "user", "content": user}]}
+
+
+def test_evidence_mix_keeps_every_evidence_row_and_hits_the_share():
+    rollouts = [_mix_rollout(str(index), index % 3 == 0) for index in range(30)]
+    mixed = evidence_mix(rollouts, 0.75, seed=7)
+    with_evidence = [row for row in mixed if has_evidence(row)]
+    assert len(with_evidence) == 10
+    assert len(mixed) - len(with_evidence) == 3
+    assert [row["id"] for row in mixed] == sorted((row["id"] for row in mixed), key=int)
+    assert mixed == evidence_mix(rollouts, 0.75, seed=7)
+
+
+def test_evidence_mix_refuses_a_share_it_cannot_reach():
+    rollouts = [_mix_rollout(str(index), index < 9) for index in range(10)]
+    with pytest.raises(ValueError, match="without evidence wanted"):
+        evidence_mix(rollouts, 0.5, seed=0)
 
 
 if __name__ == "__main__":

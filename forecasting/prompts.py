@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date
 
 REASONING_EFFORT = "medium"
+EVIDENCE_HEADER = "Evidence published before this date:"
 
 _SYSTEM = (
     "You are a careful probabilistic forecaster. Give the probability that the "
@@ -31,7 +32,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _evidence_lines(evidence: list[dict], snippet_chars: int) -> str:
-    lines = ["Evidence published before this date:"]
+    lines = [EVIDENCE_HEADER]
     for index, item in enumerate(evidence, start=1):
         title = _clip(str(item.get("title") or ""), 180)
         published = str(item.get("published") or "")

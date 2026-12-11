@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from forecasting.prompts import EVIDENCE_HEADER
 from forecasting.scoring import extract_probability, paper_log_reward
 
 # When every primary in the group is equal there is no gap to protect. This nudge is large
@@ -269,6 +270,35 @@ def _secondary_by_id(path: Path) -> dict[str, list[float]]:
     return scores
 
 
+def has_evidence(rollout: Mapping[str, Any]) -> bool:
+    """Whether the rollout's prompt carries dated evidence."""
+    return any(EVIDENCE_HEADER in str(message.get("content", "")) for message in rollout["prompt"])
+
+
+def evidence_mix(rollouts: Sequence[Mapping[str, Any]], evidence_share: float, seed: int) -> list[Mapping[str, Any]]:
+    """Every rollout with evidence plus a seeded sample of those without, so evidence rows make up ``evidence_share``
+    of the result; input order is kept."""
+    if not 0.0 < evidence_share <= 1.0:
+        raise ValueError(f"evidence_share must be in (0, 1], got {evidence_share}")
+    with_evidence = [index for index, row in enumerate(rollouts) if has_evidence(row)]
+    without = [index for index, row in enumerate(rollouts) if not has_evidence(row)]
+    wanted = round(len(with_evidence) * (1.0 - evidence_share) / evidence_share)
+    if wanted > len(without):
+        raise ValueError(f"{wanted} rows without evidence wanted, only {len(without)} available")
+    keep = set(with_evidence) | set(random.Random(seed).sample(without, wanted))
+    return [row for index, row in enumerate(rollouts) if index in keep]
+
+
+def _cli_mix(rollouts_path: Path, evidence_share: float, seed: int, out_path: Path) -> None:
+    mixed = evidence_mix(_read_jsonl(rollouts_path), evidence_share, seed)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as handle:
+        for row in mixed:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    with_evidence = sum(has_evidence(row) for row in mixed)
+    sys.stdout.write(f"wrote {len(mixed)} rollouts, {with_evidence} with evidence, to {out_path}\n")
+
+
 def _cli_build(rollouts_path: Path, secondary_path: Path, out_path: Path, shuffle_outcomes: int | None) -> None:
     rollouts = _read_jsonl(rollouts_path)
     secondary = _secondary_by_id(secondary_path)
@@ -300,7 +330,8 @@ def _cli_merge(score_paths: Sequence[Path], weights: Sequence[float], out_path: 
 
 
 def main(argv: list[str] | None = None) -> None:
-    """``build --rollouts R --secondary S --out O [--shuffle-outcomes SEED]`` or ``merge --scores A B --weights 1 1``."""
+    """``build --rollouts R --secondary S --out O [--shuffle-outcomes SEED]``, ``merge --scores A B --weights 1 1`` or
+    ``mix --rollouts R --evidence-share 0.75 --seed S --out O``."""
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     build = sub.add_parser("build", help="shape rollout log scores with secondary scores into offline-GRPO rows")
@@ -324,9 +355,16 @@ def main(argv: list[str] | None = None) -> None:
     merge.add_argument("--scores", required=True, nargs="+", type=Path, help='per-term JSONL of {"id", "scores"}')
     merge.add_argument("--weights", required=True, nargs="+", type=float, help="one positive weight per --scores")
     merge.add_argument("--out", required=True, type=Path, help="merged secondary JSONL for build --secondary")
+    mix = sub.add_parser("mix", help="every rollout with evidence plus a seeded sample of those without")
+    mix.add_argument("--rollouts", required=True, type=Path)
+    mix.add_argument("--evidence-share", required=True, type=float, help="share of rows with evidence, in (0, 1]")
+    mix.add_argument("--seed", required=True, type=int)
+    mix.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.command == "build":
         _cli_build(args.rollouts, args.secondary, args.out, args.shuffle_outcomes)
+    elif args.command == "mix":
+        _cli_mix(args.rollouts, args.evidence_share, args.seed, args.out)
     else:
         _cli_merge(args.scores, args.weights, args.out)
 

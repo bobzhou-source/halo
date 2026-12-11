@@ -233,10 +233,12 @@ def test_serve_command_pins_the_parser_and_adds_lora_only_with_an_adapter():
         max_model_len=4096,
         max_num_seqs=8,
         gpu_memory_utilization=0.9,
-        adapter="/mnt/ftmeta/checkpoints/adapter",
+        loras={"raw-100": "/mnt/a/checkpoint-100", "ema-100": "/mnt/a/checkpoint-100/ema-adapter"},
     )
     assert with_adapter[with_adapter.index("--max-lora-rank") + 1] == "64"
-    assert "forecast=/mnt/ftmeta/checkpoints/adapter" in with_adapter
+    assert with_adapter[with_adapter.index("--max-loras") + 1] == "2"
+    modules = with_adapter[with_adapter.index("--lora-modules") + 1 :]
+    assert modules == ["raw-100=/mnt/a/checkpoint-100", "ema-100=/mnt/a/checkpoint-100/ema-adapter"]
 
 
 def test_template_probe_requires_effort_and_refuses_a_date():
@@ -568,7 +570,8 @@ def test_recipes_keep_the_lora_contract_and_differ_only_by_dataset_and_output():
     assert keys["lora_alpha"] == "128"
     assert keys["lora_dropout"] == "0.0"
     assert keys["loss_type"] == "dapo"
-    assert keys["kl_beta"] == "0.04"
+    assert keys["kl_beta"] == "0.08"
+    assert keys["advantage_method"] == "centered"
     assert keys["use_chunked_grpo_logprobs"] == "true"
     assert keys["adam_beta1"] == "0.80"
     assert keys["adam_epsilon"] == "1.0e-5"

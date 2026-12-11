@@ -2,7 +2,8 @@
 
 ``python -m forecasting.eval --data DATA --split test --seeds 0 1 2 --out DIR [--adapter A]`` samples one completion
 per item per seed on vLLM, or on transformers where vLLM is absent, and writes metrics plus predictions outside the
-repo. ``--compare base.json trained.json [--control control.json]`` prints paired cluster-bootstrap diffs.
+repo. ``--candidates NAME=PATH ...`` scores several adapters on one vLLM server; ``--backend openrouter --model M``
+scores a hosted model on the same prompts. ``--compare base.json trained.json [--control control.json]`` prints paired cluster-bootstrap diffs.
 """
 
 from __future__ import annotations
@@ -259,19 +260,57 @@ def _format_block(title: str, block: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+
+
 def resolve_backend(requested: str) -> str:
-    """``vllm`` or ``hf``. ``auto`` takes vLLM where it is installed."""
+    """``vllm``, ``hf`` or ``openrouter``. ``auto`` takes vLLM where it is installed."""
     if requested != "auto":
         return requested
     return "vllm" if importlib.util.find_spec("vllm") is not None else "hf"
+
+
+def _jobs(
+    prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]], seeds: list[int], models: list[str]
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "key": f"{model}\n{row['id']}\n{seed}",
+            "messages": messages,
+            "model": model,
+            "seed": generate.request_seed(row["id"], 0, seed, per_sample=False),
+        }
+        for model in models
+        for seed in seeds
+        for row, messages in prepared
+    ]
+
+
+def _complete(args: argparse.Namespace, base_url: str, jobs: list[dict[str, Any]], api_key: str = "") -> dict:
+    results, errors = generate.complete_jobs(
+        base_url,
+        jobs,
+        workers=args.workers,
+        deadline=time.monotonic() + args.max_seconds,
+        temperature=args.temperature,
+        top_p=args.top_p,
+        max_tokens=args.max_tokens,
+        reasoning_effort=args.reasoning_effort,
+        timeout=args.request_timeout,
+        api_key=api_key,
+        attempts=8 if api_key else 3,
+    )
+    if errors or len(results) != len(jobs):
+        raise RuntimeError(f"eval incomplete ({len(results)}/{len(jobs)}). errors:\n" + "\n".join(errors[:12]))
+    return results
 
 
 def _sample_vllm(
     args: argparse.Namespace,
     prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]],
     tokenizer: Any,
-    adapter: str,
-    request_model: str,
+    loras: dict[str, str],
+    models: list[str],
 ) -> dict[str, dict[str, Any]]:
     longest = max(
         len(generate.prompt_token_ids(tokenizer, messages, args.reasoning_effort)) for _, messages in prepared
@@ -285,35 +324,11 @@ def _sample_vllm(
         max_model_len=generate.context_length(longest, args.max_tokens),
         max_num_seqs=args.max_num_seqs,
         gpu_memory_utilization=args.gpu_memory_utilization,
-        adapter=adapter,
-        lora_name=args.lora_name,
+        loras=loras,
     )
-    jobs = [
-        {
-            "key": f"{row['id']}\n{seed}",
-            "messages": messages,
-            "model": request_model,
-            "seed": generate.request_seed(row["id"], 0, seed, per_sample=False),
-        }
-        for seed in args.seeds
-        for row, messages in prepared
-    ]
     log_path = args.out / "vllm.log"
     with generate.VllmServer(command, port=args.port, log_path=log_path, boot_timeout=args.boot_timeout) as server:
-        results, errors = generate.complete_jobs(
-            server.base_url,
-            jobs,
-            workers=args.workers,
-            deadline=time.monotonic() + args.max_seconds,
-            temperature=args.temperature,
-            top_p=args.top_p,
-            max_tokens=args.max_tokens,
-            reasoning_effort=args.reasoning_effort,
-            timeout=args.request_timeout,
-        )
-    if errors or len(results) != len(jobs):
-        raise RuntimeError(f"eval incomplete ({len(results)}/{len(jobs)}). errors:\n" + "\n".join(errors[:12]))
-    return results
+        return _complete(args, server.base_url, _jobs(prepared, args.seeds, models))
 
 
 def _sample_hf(
@@ -321,6 +336,7 @@ def _sample_hf(
     prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]],
     tokenizer: Any,
     adapter: str,
+    model_name: str,
 ) -> dict[str, dict[str, Any]]:
     from forecasting import hf_backend  # noqa: PLC0415  (torch and peft live only in the training images)
 
@@ -339,29 +355,25 @@ def _sample_hf(
             max_tokens=args.max_tokens,
         )
         for (row, _messages), record in zip(prepared, records, strict=True):
-            results[f"{row['id']}\n{seed}"] = record
+            results[f"{model_name}\n{row['id']}\n{seed}"] = record
     return results
 
 
-def run_eval(args: argparse.Namespace) -> dict[str, Any]:
-    """Sample one completion per item per seed, score, and write the output directory."""
-    rows = load_forecast_rows(args.data, args.split, args.limit)
-    prepared = [(row, generate.validate_messages(prompts.build_messages(row), row["id"])) for row in rows]
-    tokenizer = generate.load_tokenizer(args.model, args.revision, args.template)
-    if not args.skip_template_check:
-        generate.render_probe(tokenizer)
-    adapter = generate.resolve_adapter(args.adapter) if args.adapter else ""
-    request_model = args.lora_name if adapter else args.served_model_name
-    backend = resolve_backend(args.backend)
-    started = time.monotonic()
-    if backend == "vllm":
-        results = _sample_vllm(args, prepared, tokenizer, adapter, request_model)
-    else:
-        results = _sample_hf(args, prepared, tokenizer, adapter)
+def _write_result(
+    args: argparse.Namespace,
+    prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]],
+    results: dict[str, dict[str, Any]],
+    *,
+    request_model: str,
+    adapter: str,
+    backend: str,
+    seconds: float,
+    out: Path,
+) -> dict[str, Any]:
     predictions = []
     for seed in args.seeds:
         for row, _messages in prepared:
-            record = results[f"{row['id']}\n{seed}"]
+            record = results[f"{request_model}\n{row['id']}\n{seed}"]
             content = record["content"]
             predictions.append(
                 {
@@ -381,7 +393,7 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
     payload = {
         **metrics,
         "model": args.model,
-        "revision": args.revision,
+        "revision": "" if backend == "openrouter" else args.revision,
         "adapter": adapter,
         "backend": backend,
         "data": args.data,
@@ -391,15 +403,87 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
         "temperature": args.temperature,
         "top_p": args.top_p,
         "max_tokens": args.max_tokens,
-        "seconds": round(time.monotonic() - started, 3),
+        "seconds": round(seconds, 3),
         "predictions": predictions,
     }
-    args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "metrics.json").write_text(json.dumps(payload) + "\n", encoding="utf-8")
-    generate.write_jsonl(args.out / "predictions.jsonl", predictions)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "metrics.json").write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    generate.write_jsonl(out / "predictions.jsonl", predictions)
     summary = {key: value for key, value in payload.items() if key != "predictions"}
     sys.stdout.write(json.dumps(summary) + "\n")
     return payload
+
+
+def _parse_candidates(pairs: list[str]) -> dict[str, str]:
+    candidates = {}
+    for pair in pairs:
+        name, separator, path = pair.partition("=")
+        if not separator or not name or not path or name in candidates:
+            raise SystemExit(f"--candidates takes distinct NAME=PATH pairs, got {pair!r}")
+        candidates[name] = generate.resolve_adapter(path)
+    return candidates
+
+
+def run_eval(args: argparse.Namespace) -> dict[str, Any]:
+    """Sample one completion per item per seed, score, and write the output directory. With ``--candidates`` one
+    vLLM server scores every adapter, each into ``out/NAME``, and ``out/selection.json`` lists their metrics."""
+    rows = load_forecast_rows(args.data, args.split, args.limit)
+    prepared = [(row, generate.validate_messages(prompts.build_messages(row), row["id"])) for row in rows]
+    backend = resolve_backend(args.backend)
+    started = time.monotonic()
+    if backend == "openrouter":
+        api_key = os.environ.get("OPENROUTER_API_KEY", "")
+        if not api_key:
+            raise SystemExit("--backend openrouter needs OPENROUTER_API_KEY")
+        results = _complete(args, OPENROUTER_URL, _jobs(prepared, args.seeds, [args.model]), api_key)
+        return _write_result(
+            args,
+            prepared,
+            results,
+            request_model=args.model,
+            adapter="",
+            backend=backend,
+            seconds=time.monotonic() - started,
+            out=args.out,
+        )
+    tokenizer = generate.load_tokenizer(args.model, args.revision, args.template)
+    if not args.skip_template_check:
+        generate.render_probe(tokenizer)
+    if args.candidates:
+        candidates = _parse_candidates(args.candidates)
+        results = _sample_vllm(args, prepared, tokenizer, candidates, list(candidates))
+        seconds = time.monotonic() - started
+        selection = {}
+        for name, path in candidates.items():
+            payload = _write_result(
+                args,
+                prepared,
+                results,
+                request_model=name,
+                adapter=path,
+                backend=backend,
+                seconds=seconds,
+                out=args.out / name,
+            )
+            selection[name] = {key: value for key, value in payload.items() if key != "predictions"}
+        (args.out / "selection.json").write_text(json.dumps(selection, indent=1) + "\n", encoding="utf-8")
+        return selection
+    adapter = generate.resolve_adapter(args.adapter) if args.adapter else ""
+    request_model = args.lora_name if adapter else args.served_model_name
+    if backend == "vllm":
+        results = _sample_vllm(args, prepared, tokenizer, {request_model: adapter} if adapter else {}, [request_model])
+    else:
+        results = _sample_hf(args, prepared, tokenizer, adapter, request_model)
+    return _write_result(
+        args,
+        prepared,
+        results,
+        request_model=request_model,
+        adapter=adapter,
+        backend=backend,
+        seconds=time.monotonic() - started,
+        out=args.out,
+    )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -417,7 +501,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-tokens", type=int, default=generate.DEFAULT_MAX_TOKENS)
     parser.add_argument("--temperature", type=float, default=generate.DEFAULT_TEMPERATURE)
     parser.add_argument("--top-p", type=float, default=generate.DEFAULT_TOP_P)
-    parser.add_argument("--backend", choices=("auto", "vllm", "hf"), default="auto")
+    parser.add_argument("--backend", choices=("auto", "vllm", "hf", "openrouter"), default="auto")
+    parser.add_argument("--candidates", nargs="+", metavar="NAME=PATH", help="vllm: score several adapters at once")
     parser.add_argument("--batch-size", type=int, default=128, help="hf backend: prompts per generate call")
     parser.add_argument("--workers", type=int, default=128)
     parser.add_argument("--revision", default=generate.MODEL_REVISION)
@@ -448,6 +533,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--seeds must be >= 0")
     if args.batch_size < 1:
         parser.error("--batch-size must be >= 1")
+    if args.candidates and (args.adapter or args.backend not in ("auto", "vllm")):
+        parser.error("--candidates runs on vllm and replaces --adapter")
+    if args.backend == "openrouter" and args.adapter:
+        parser.error("--backend openrouter scores a hosted model and takes no --adapter")
     reject_repo_output(args.out)
     return args
 

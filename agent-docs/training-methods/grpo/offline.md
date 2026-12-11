@@ -74,6 +74,7 @@ Rewards map to advantages per group at preprocessing, then clip to `[-10, 10]`.
 |---|---|---|
 | `quantile_norm` (default) | inverse normal CDF of ranks | ordinal or outlier-heavy rewards |
 | `z_norm` | `(r - mean) / (std + ε)` | normal reward distributions |
+| `centered` | `r - mean` | proper scoring rules (log score, Brier): it keeps the truthful forecast's expected advantage highest, where the rank methods favour the most extreme forecast on the realized side |
 | `minmax` | `2(r - min)/(max - min) - 1` | bounded `[-1, +1]` advantages |
 | `quantile_uniform` | uniform from ranks | most outlier-tolerant |
 | `robust` | `(r - median) / IQR` | extreme outliers |

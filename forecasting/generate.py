@@ -20,6 +20,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -188,10 +189,10 @@ def build_serve_command(
     max_model_len: int,
     max_num_seqs: int,
     gpu_memory_utilization: float,
-    adapter: str = "",
-    lora_name: str = LORA_NAME,
+    loras: Mapping[str, str] | None = None,
 ) -> list[str]:
-    """``vllm serve`` argv. The reasoning parser is what splits ``reasoning_content`` from ``content``."""
+    """``vllm serve`` argv, serving each ``loras`` adapter path under its name. The reasoning parser is what splits
+    ``reasoning_content`` from ``content``."""
     command = [
         "vllm",
         "serve",
@@ -223,8 +224,9 @@ def build_serve_command(
         "--max-model-len",
         str(max_model_len),
     ]
-    if adapter:
-        command.extend(["--enable-lora", "--max-lora-rank", "64", "--lora-modules", f"{lora_name}={adapter}"])
+    if loras:
+        command.extend(["--enable-lora", "--max-lora-rank", "64", "--max-loras", str(len(loras)), "--lora-modules"])
+        command.extend(f"{name}={path}" for name, path in loras.items())
     return command
 
 
@@ -450,23 +452,30 @@ def chat_completion(
     max_tokens: int,
     reasoning_effort: str,
     timeout: float,
+    api_key: str = "",
     attempts: int = 3,
 ) -> dict[str, Any]:
-    """One chat completion. ``reasoning_effort`` is a template kwarg, not a date."""
-    body = {
+    """One chat completion. ``reasoning_effort`` is a template kwarg for the local server, and the OpenAI-style
+    ``reasoning`` field for a hosted API, which ``api_key`` selects."""
+    body: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "temperature": temperature,
         "top_p": top_p,
         "max_tokens": max_tokens,
         "seed": seed,
-        "chat_template_kwargs": {"reasoning_effort": reasoning_effort},
     }
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        body["reasoning"] = {"effort": reasoning_effort}
+        headers["Authorization"] = f"Bearer {api_key}"
+    else:
+        body["chat_template_kwargs"] = {"reasoning_effort": reasoning_effort}
     payload = json.dumps(body).encode()
     url = base_url.rstrip("/") + "/chat/completions"
     last_error: Exception | None = None
     for attempt in range(attempts):
-        request = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        request = urllib.request.Request(url, data=payload, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 decoded = json.loads(response.read().decode())
@@ -557,6 +566,8 @@ def complete_jobs(
     max_tokens: int,
     reasoning_effort: str,
     timeout: float,
+    api_key: str = "",
+    attempts: int = 3,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Run jobs until ``deadline`` (``time.monotonic``). Returns results and error strings."""
     if workers < 1:
@@ -587,6 +598,8 @@ def complete_jobs(
                     max_tokens=max_tokens,
                     reasoning_effort=reasoning_effort,
                     timeout=timeout,
+                    api_key=api_key,
+                    attempts=attempts,
                 )
             except Exception as exc:
                 with lock:
@@ -900,8 +913,7 @@ def generate_rollouts(args: argparse.Namespace) -> dict[str, Any]:
             max_model_len=model_len,
             max_num_seqs=args.max_num_seqs,
             gpu_memory_utilization=args.gpu_memory_utilization,
-            adapter=adapter,
-            lora_name=args.lora_name,
+            loras={args.lora_name: adapter} if adapter else None,
         )
         jobs = [
             {

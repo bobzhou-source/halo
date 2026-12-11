@@ -331,8 +331,7 @@ def run_check(args: argparse.Namespace) -> dict[str, Any]:
         max_model_len=generate.context_length(longest, args.max_tokens),
         max_num_seqs=args.max_num_seqs,
         gpu_memory_utilization=args.gpu_memory_utilization,
-        adapter=adapter,
-        lora_name=args.lora_name,
+        loras={args.lora_name: adapter} if adapter else None,
     )
     started = time.monotonic()
     with generate.VllmServer(

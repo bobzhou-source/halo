@@ -164,7 +164,8 @@ def run_training(
     source = Path("/workspace") / recipe
     if not source.is_file():
         raise FileNotFoundError(source)
-    dest = Path(VOLUME_MOUNT) / "tmp" / f"recipe-{os.getpid()}.yaml"
+    # Containers share pids; the run directory name keeps concurrent overlays apart.
+    dest = Path(VOLUME_MOUNT) / "tmp" / f"recipe-{Path(output_dir).name}.yaml"
     updates: dict[str, object] = {"output_dir": output_dir}
     if dataset:
         updates["dataset"] = dataset
@@ -471,6 +472,44 @@ def evaluate_hf(
         max_tokens=max_tokens,
         batch_size=batch_size,
     )
+
+
+@train_app.function(image=hopper_image, cpu=4, memory=16384, timeout=1800, volumes=VOLUMES, retries=0)
+def export_ema(run_dir: str, steps: str) -> list[str]:
+    """``checkpoint-N/ema-adapter`` of each listed step of ``run_dir``, the adapters ``select_dev`` compares."""
+    from forecasting.ema_adapter import export_ema_adapter  # noqa: PLC0415  (halo lives only in the training images)
+
+    _prepare()
+    try:
+        return [str(export_ema_adapter(Path(run_dir) / f"checkpoint-{step.strip()}")) for step in steps.split(",")]
+    finally:
+        volume.commit()
+
+
+@app.function(
+    image=vllm_image,
+    gpu="H200",
+    timeout=7200,
+    volumes=VOLUMES,
+    secrets=[secret],
+    retries=0,
+    max_containers=1,
+    scaledown_window=5,
+)
+def select_dev(run_dir: str, steps: str, out_path: str, data_path: str, seeds: str = "0,1") -> dict:
+    """Raw and EMA adapters of each listed step, scored on ``dev`` from one vLLM server (``export_ema`` first)."""
+    _prepare()
+    candidates = []
+    for step in (part.strip() for part in steps.split(",")):
+        checkpoint = Path(run_dir) / f"checkpoint-{step}"
+        candidates += [f"raw-{step}={checkpoint}", f"ema-{step}={checkpoint / 'ema-adapter'}"]
+    argv = [sys.executable, "-m", "forecasting.eval", "--backend", "vllm", "--data", data_path, "--split", "dev"]
+    argv += ["--seeds", *seeds.split(","), "--out", out_path, "--candidates", *candidates]
+    try:
+        _run(argv)
+    finally:
+        volume.commit()
+    return _read_json(Path(out_path) / "selection.json")
 
 
 @app.function(

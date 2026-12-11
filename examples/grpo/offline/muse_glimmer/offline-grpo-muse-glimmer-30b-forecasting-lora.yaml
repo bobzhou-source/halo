@@ -4,14 +4,10 @@
 # Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline <this config> -n 1
 #
 # Held by the field default, so they are not restated (the examples parse gate rejects a no-op line):
-# advantage_method: quantile_norm
 # policy_gradient_formulation: prob_weighted
 # max_grad_norm: 1.0
 # report_to: none
 # bf16 stays on unless fp16 is set.
-# Not enabled yet (advantage_clip_* waits on the participant's approval of the trainer change):
-# advantage_clip_min: -2.0
-# advantage_clip_max: 1.0
 
 # --- Model ---
 model_name_or_path: meta-models/Muse-Glimmer-30B
@@ -24,19 +20,21 @@ dataset: bobzhou0/muse-glimmer-forecasting-train:offline@main
 # --- Offline GRPO ---
 loss_type: dapo
 initial_min_log_prob: -0.5
-kl_beta: 0.04
+kl_beta: 0.08
+advantage_method: centered
+drop_degenerate_groups: true
 use_chunked_grpo_logprobs: true
 polyak_ema_decay: 0.995
 
 # --- Training ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-num_train_epochs: 1.0
+max_steps: 250
 gradient_accumulation_steps: 16
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
-learning_rate: 1.0e-5
+learning_rate: 4.0e-6
 lr_scheduler_type: cosine
 warmup_steps: 20
 adam_beta1: 0.80
@@ -49,7 +47,7 @@ max_completion_length: 2048
 # --- Output ---
 output_dir: checkpoints/offline-grpo-muse-glimmer-30b-forecasting-lora
 save_steps: 50
-save_total_limit: 2
+save_total_limit: 6
 save_only_model: true
 resume_from_checkpoint: true
 

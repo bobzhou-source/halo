@@ -26,6 +26,11 @@ def _z_norm(rewards: np.ndarray) -> np.ndarray:
     return (rewards - np.mean(rewards)) / (reward_std + STD_EPS)
 
 
+def _centered(rewards: np.ndarray) -> np.ndarray:
+    # No spread division: each advantage keeps its reward's own differences, so a proper scoring reward stays proper.
+    return rewards - np.mean(rewards)
+
+
 def _minmax(rewards: np.ndarray) -> np.ndarray:
     reward_min, reward_max = np.min(rewards), np.max(rewards)
     if reward_max == reward_min:
@@ -55,6 +60,7 @@ def _robust(rewards: np.ndarray) -> np.ndarray:
 
 GROUP_ADVANTAGE_METHODS: dict[str, Callable[[np.ndarray], np.ndarray]] = {
     "z_norm": _z_norm,
+    "centered": _centered,
     "minmax": _minmax,
     "quantile_norm": _quantile_norm,
     "quantile_uniform": _quantile_uniform,
