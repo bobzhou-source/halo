@@ -21,7 +21,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,9 @@ DEFAULT_MAX_TOKENS = 2048
 DEFAULT_TEMPERATURE = 0.7
 DEFAULT_TOP_P = 1.0
 DEFAULT_COMPLETIONS = 8
+# A per-minute rate limit is waited out, not failed on: up to this many waits of at most RATE_LIMIT_MAX_WAIT seconds.
+RATE_LIMIT_WAITS = 30
+RATE_LIMIT_MAX_WAIT = 120.0
 H200_DOLLARS_PER_HOUR = 4.99
 B200_DOLLARS_PER_HOUR = 7.49
 _SEED_MODULUS = 0x7FFFFFFF
@@ -455,9 +458,11 @@ def chat_completion(
     timeout: float,
     api_key: str = "",
     attempts: int = 3,
+    tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | None = None,
 ) -> dict[str, Any]:
     """One chat completion. ``reasoning_effort`` is a template kwarg for the local server, and the OpenAI-style
-    ``reasoning`` field for a hosted API, which ``api_key`` selects."""
+    ``reasoning`` field for a hosted API, which ``api_key`` selects. ``tools`` and ``tool_choice`` go out as given."""
     body: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -466,6 +471,10 @@ def chat_completion(
         "max_tokens": max_tokens,
         "seed": seed,
     }
+    if tools is not None:
+        body["tools"] = tools
+    if tool_choice is not None:
+        body["tool_choice"] = tool_choice
     headers = {"Content-Type": "application/json"}
     if api_key:
         body["reasoning"] = {"effort": reasoning_effort}
@@ -474,8 +483,8 @@ def chat_completion(
         body["chat_template_kwargs"] = {"reasoning_effort": reasoning_effort}
     payload = json.dumps(body).encode()
     url = base_url.rstrip("/") + "/chat/completions"
-    last_error: Exception | None = None
-    for attempt in range(attempts):
+    attempt = rate_limit_waits = 0
+    while True:
         request = urllib.request.Request(url, data=payload, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -483,15 +492,34 @@ def chat_completion(
             return _completion_record(decoded)
         except urllib.error.HTTPError as exc:
             detail = redact(exc.read().decode(errors="replace")[:2000])
-            last_error = RuntimeError(f"chat completion HTTP {exc.code}: {detail}")
-            if exc.code not in {429, 500, 502, 503} or attempt + 1 == attempts:
-                raise last_error from exc
+            error = RuntimeError(f"chat completion HTTP {exc.code}: {detail}")
+            if exc.code == 429 and rate_limit_waits < RATE_LIMIT_WAITS:
+                rate_limit_waits += 1
+                time.sleep(rate_limit_delay(exc.headers, time.time()))
+                continue
+            attempt += 1
+            if exc.code not in {500, 502, 503} or attempt == attempts:
+                raise error from exc
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, OSError) as exc:
-            last_error = exc
-            if attempt + 1 == attempts:
+            attempt += 1
+            if attempt == attempts:
                 raise RuntimeError(f"chat completion failed after {attempts} attempts: {exc}") from exc
         time.sleep(2**attempt)
-    raise RuntimeError(f"chat completion failed: {last_error}")
+
+
+def rate_limit_delay(headers: Mapping[str, str] | None, now: float) -> float:
+    """Seconds to wait after a 429: its ``Retry-After``, else until its ``X-RateLimit-Reset`` (epoch milliseconds),
+    else 30, within [1, :data:`RATE_LIMIT_MAX_WAIT`]."""
+    headers = headers or {}
+    retry_after = str(headers.get("Retry-After") or "")
+    reset = str(headers.get("X-RateLimit-Reset") or "")
+    if retry_after.replace(".", "", 1).isdigit():
+        delay = float(retry_after)
+    elif reset.isdigit():
+        delay = int(reset) / 1000 - now
+    else:
+        delay = 30.0
+    return min(max(delay, 1.0), RATE_LIMIT_MAX_WAIT)
 
 
 def _completion_record(payload: dict[str, Any]) -> dict[str, Any]:
@@ -509,13 +537,26 @@ def _completion_record(payload: dict[str, Any]) -> dict[str, Any]:
     if reasoning is None:
         reasoning = message.get("reasoning")
     finish = choice.get("finish_reason")
+    details = usage.get("completion_tokens_details") or {}
+    reasoning_tokens = details.get("reasoning_tokens")
     return {
         "content": _message_text(message.get("content")),
         "reasoning_content": _message_text(reasoning),
         "finish_reason": finish if isinstance(finish, str) else "unknown",
         "prompt_tokens": int(usage["prompt_tokens"]),
         "completion_tokens": int(usage["completion_tokens"]),
+        "reasoning_tokens": int(reasoning_tokens) if isinstance(reasoning_tokens, int) else None,
+        "tool_calls": [_tool_call(call) for call in message.get("tool_calls") or []],
     }
+
+
+def _tool_call(call: dict[str, Any]) -> dict[str, str]:
+    """``{id, name, arguments}`` of one returned tool call, its arguments as JSON text (the wire form)."""
+    function = call.get("function") or {}
+    arguments = function.get("arguments")
+    if not isinstance(arguments, str):
+        arguments = json.dumps(arguments if arguments is not None else {})
+    return {"id": str(call.get("id") or ""), "name": str(function.get("name") or ""), "arguments": arguments}
 
 
 def split_reasoning(text: str) -> tuple[str, str]:
@@ -556,21 +597,11 @@ def completion_from_tokens(tokens: list[int], *, eos_ids: set[int], decode: Any,
     }
 
 
-def complete_jobs(
-    base_url: str,
-    jobs: list[dict[str, Any]],
-    *,
-    workers: int,
-    deadline: float,
-    temperature: float,
-    top_p: float,
-    max_tokens: int,
-    reasoning_effort: str,
-    timeout: float,
-    api_key: str = "",
-    attempts: int = 3,
+def run_jobs(
+    jobs: list[dict[str, Any]], work: Callable[[dict[str, Any]], dict[str, Any]], *, workers: int, deadline: float
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    """Run jobs until ``deadline`` (``time.monotonic``). Returns results and error strings."""
+    """``work(job)`` for each job on ``workers`` threads until ``deadline`` (``time.monotonic``). Returns results by
+    job ``key`` and error strings."""
     if workers < 1:
         raise ValueError("workers must be >= 1")
     results: dict[str, dict[str, Any]] = {}
@@ -589,19 +620,7 @@ def complete_jobs(
                 job = jobs[next_index]
                 next_index += 1
             try:
-                record = chat_completion(
-                    base_url,
-                    model=job["model"],
-                    messages=job["messages"],
-                    seed=job["seed"],
-                    temperature=temperature,
-                    top_p=top_p,
-                    max_tokens=max_tokens,
-                    reasoning_effort=reasoning_effort,
-                    timeout=timeout,
-                    api_key=api_key,
-                    attempts=attempts,
-                )
+                record = work(job)
             except Exception as exc:
                 with lock:
                     errors.append(f"{job['key']}: {exc}")
@@ -615,6 +634,40 @@ def complete_jobs(
     for thread in threads:
         thread.join()
     return results, errors
+
+
+def complete_jobs(
+    base_url: str,
+    jobs: list[dict[str, Any]],
+    *,
+    workers: int,
+    deadline: float,
+    temperature: float,
+    top_p: float,
+    max_tokens: int,
+    reasoning_effort: str,
+    timeout: float,
+    api_key: str = "",
+    attempts: int = 3,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """One chat completion per job until ``deadline`` (``time.monotonic``). Returns results and error strings."""
+
+    def work(job: dict[str, Any]) -> dict[str, Any]:
+        return chat_completion(
+            base_url,
+            model=job["model"],
+            messages=job["messages"],
+            seed=job["seed"],
+            temperature=temperature,
+            top_p=top_p,
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
+            timeout=timeout,
+            api_key=api_key,
+            attempts=attempts,
+        )
+
+    return run_jobs(jobs, work, workers=workers, deadline=deadline)
 
 
 class VllmServer:

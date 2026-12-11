@@ -18,7 +18,7 @@ import signal
 import threading
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -159,38 +159,40 @@ def parse_published(value: str, retrieved_on: date) -> date | None:
     return retrieved_on - timedelta(days=365 * count)
 
 
-def mentions_date_after(text: str, due: date) -> bool:
-    """True when `text` states a calendar date, month, or year strictly after `due`."""
+def dated_mentions(text: str) -> Iterator[tuple[str, date]]:
+    """Each date `text` states, as ("day", the date), ("month", its first day) or ("year", its January 1). A year
+    inside a month-year mention is not yielded again."""
     for match in _ISO_DATE.finditer(text):
         found = _safe_date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
-        if found is not None and found > due:
-            return True
+        if found is not None:
+            yield "day", found
     for match in _MDY.finditer(text):
         found = _safe_date(int(match.group(3)), _MONTHS[match.group(1).lower().rstrip(".")], int(match.group(2)))
-        if found is not None and found > due:
-            return True
+        if found is not None:
+            yield "day", found
     for match in _DMY.finditer(text):
         found = _safe_date(int(match.group(3)), _MONTHS[match.group(2).lower().rstrip(".")], int(match.group(1)))
-        if found is not None and found > due:
-            return True
+        if found is not None:
+            yield "day", found
     for match in _NUMERIC_MDY.finditer(text):
         found = _safe_date(int(match.group(3)), int(match.group(1)), int(match.group(2)))
-        if found is not None and found > due:
-            return True
+        if found is not None:
+            yield "day", found
     consumed: set[tuple[int, int]] = set()
     for match in _MONTH_YEAR.finditer(text):
         consumed.add(match.span())
-        year = int(match.group(2))
-        month = _MONTHS[match.group(1).lower().rstrip(".")]
-        # The named month is after the due date when it starts after `due`.
-        if date(year, month, 1) > due:
-            return True
+        found = _safe_date(int(match.group(2)), _MONTHS[match.group(1).lower().rstrip(".")], 1)
+        if found is not None:
+            yield "month", found
     for match in _YEAR.finditer(text):
-        if any(start <= match.start() < end for start, end in consumed):
-            continue
-        if int(match.group(0)) > due.year:
-            return True
-    return False
+        if not any(start <= match.start() < end for start, end in consumed):
+            yield "year", date(int(match.group(0)), 1, 1)
+
+
+def mentions_date_after(text: str, due: date) -> bool:
+    """True when `text` states a calendar date, month, or year strictly after `due`."""
+    # A named month is after the due date when it starts after `due`.
+    return any(found.year > due.year if unit == "year" else found > due for unit, found in dated_mentions(text))
 
 
 def select_evidence(
@@ -249,7 +251,8 @@ def _safe_date(year: int, month: int, day: int) -> date | None:
         return None
 
 
-def _cache_path(body: Mapping[str, Any]) -> Path:
+def cache_path(body: Mapping[str, Any]) -> Path:
+    """Where the response to a search `body` is cached."""
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return CACHE_DIR / f"{digest}.json"
 
@@ -454,8 +457,8 @@ def _enrich_locked(key: str, splits: tuple[str, ...], cap: int, touch_ready: boo
             return
         row = groups[name][index]
         body = build_search_body(str(row["question"]), str(row["forecast_due_date"]))
-        cache_path = _cache_path(body)
-        cached = _read_cache(cache_path)
+        path = cache_path(body)
+        cached = _read_cache(path)
         if cached is not None:
             payload = cached["response"]
             retrieved = date.fromisoformat(cached["retrieved_on"])
@@ -489,7 +492,7 @@ def _enrich_locked(key: str, splits: tuple[str, ...], cap: int, touch_ready: boo
             retrieved = datetime.now().astimezone().date()
             spent = int(payload["creditsUsed"])
             _write_json(
-                cache_path,
+                path,
                 {"retrieved_on": retrieved.isoformat(), "request": body, "response": payload, "credits_used": spent},
             )
             budget.settle(spent)

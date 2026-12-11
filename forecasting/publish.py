@@ -1,6 +1,8 @@
 """Private Hub repos for the forecasting submission: the eval and train datasets and the trained adapter.
 
 ``python -m forecasting.publish datasets --splits DIR --rollouts DIR --owner bobzhou0``
+``python -m forecasting.publish search-train --archive DIR --rollouts DIR --owner bobzhou0``
+``python -m forecasting.publish search-eval --archive DIR --owner bobzhou0``
 ``python -m forecasting.publish adapter --path DIR --repo bobzhou0/NAME``
 
 Every repo is created private; making one public is a separate, deliberate step.
@@ -26,6 +28,7 @@ logger = logging.getLogger(__name__)
 BASE_MODEL = "meta-models/Muse-Glimmer-30B"
 BASE_REVISION = "1297fd7dfeac4598948a5d15886968435c81c2b7"
 EVAL_SPLITS = ("dev", "test", "fresh")
+SEARCH_EVAL_SPLITS = ("dev", "fresh")
 COMPETITION_LINE = "Built for the White Circle Halo Competition (track `ft-meta`), trained with Halo."
 
 _EVAL_CARD = """---
@@ -73,6 +76,54 @@ tags: [forecasting, calibration, offline-grpo, halo-competition]
   falsification control.
 
 Every training question's forecast due date precedes every eval question's.
+"""
+
+_SEARCH_ARCHIVE_NOTE = """Each question carries `docs`, its cached search archive: up to eight articles (Tavily and Firecrawl news
+search, page fetches and Firecrawl scrapes) with a verified publication date before `forecast_due_date`, no
+modification date on or after it, no day or month on or after it in the URL, title or stored text, and no later year
+in the URL or title. Market, social and encyclopedia domains are excluded. The agent reads them through
+`search_archive` (BM25) and `open_article` (`forecasting/search_env.py`)."""
+
+_SEARCH_EVAL_CARD = """---
+license: other
+task_categories: [text-classification]
+language: [en]
+tags: [forecasting, calibration, retrieval, halo-competition]
+{configs}
+---
+# Chronological forecasting eval with a dated search archive
+
+{competition}
+
+{counts}
+
+- `dev`: a fixed 200 of the `dev` questions of `{eval_repo}`; `fresh`: all of its `fresh` questions.
+
+{archive}
+
+Score with `python -m forecasting.eval --data <split file> --split fresh --search --seeds 0 1 2 --out DIR`.
+"""
+
+_SEARCH_TRAIN_CARD = """---
+license: other
+tags: [forecasting, calibration, retrieval, offline-grpo, halo-competition]
+{configs}
+---
+# Forecasting with a dated search archive: train set
+
+{competition}
+
+{counts}
+
+- `archive` config: training questions, each resolved before every eval question's due date, with its archive.
+- `offline` config, `main` split: Halo offline GRPO rows (`prompt`, `completions`, `rewards`, `reasoning_effort`,
+  `tools`) from eight-episode `{base}` rollouts with the archive tools. Each completion is one assistant turn (a tool
+  call or the forecast) after the question or after a fixed tool history, rewarded by its episode's clamped log score
+  of the true outcome with a rank-preserving tool-efficiency tie-breaker (fewer calls, shorter reasoning).
+- `offline` config, `permuted` split: the same completions scored against outcomes permuted across questions, the
+  falsification control.
+
+{archive}
 """
 
 _ADAPTER_CARD = """---
@@ -162,6 +213,42 @@ def publish_datasets(api: HfApi, splits_dir: Path, rollouts_dir: Path, owner: st
     return repos
 
 
+def publish_search_train(api: HfApi, archive_dir: Path, rollouts_dir: Path, owner: str) -> str:
+    """Create or update the private archive-search train repo; returns its id."""
+    configs = {
+        "archive": {"train": read_jsonl(archive_dir / "train.jsonl")},
+        "offline": {
+            "main": read_jsonl(rollouts_dir / "train-v3-main.jsonl"),
+            "permuted": read_jsonl(rollouts_dir / "train-v3-permuted.jsonl"),
+        },
+    }
+    repo = f"{owner}/muse-glimmer-forecasting-search-train"
+    card = _SEARCH_TRAIN_CARD.format(
+        configs=_configs_yaml(configs),
+        counts=_counts(configs),
+        base=BASE_MODEL,
+        archive=_SEARCH_ARCHIVE_NOTE,
+        competition=COMPETITION_LINE,
+    )
+    _upload_dataset(api, repo, configs, card)
+    return repo
+
+
+def publish_search_eval(api: HfApi, archive_dir: Path, owner: str) -> str:
+    """Create or update the private archive-search eval repo; returns its id."""
+    configs = {"default": {name: read_jsonl(archive_dir / f"{name}.jsonl") for name in SEARCH_EVAL_SPLITS}}
+    repo = f"{owner}/muse-glimmer-forecasting-search-eval"
+    card = _SEARCH_EVAL_CARD.format(
+        configs=_configs_yaml(configs),
+        counts=_counts(configs),
+        eval_repo=f"{owner}/muse-glimmer-forecasting-eval",
+        archive=_SEARCH_ARCHIVE_NOTE,
+        competition=COMPETITION_LINE,
+    )
+    _upload_dataset(api, repo, configs, card)
+    return repo
+
+
 def publish_adapter(api: HfApi, path: Path, repo: str, train_repo: str) -> str:
     """Create or update the private adapter repo from a saved PEFT directory; returns its id."""
     if not (path / "adapter_config.json").is_file():
@@ -188,6 +275,13 @@ def main() -> None:
     data.add_argument("--splits", type=Path, required=True)
     data.add_argument("--rollouts", type=Path, required=True)
     data.add_argument("--owner", required=True)
+    search_train = commands.add_parser("search-train")
+    search_train.add_argument("--archive", type=Path, required=True)
+    search_train.add_argument("--rollouts", type=Path, required=True)
+    search_train.add_argument("--owner", required=True)
+    search_eval = commands.add_parser("search-eval")
+    search_eval.add_argument("--archive", type=Path, required=True)
+    search_eval.add_argument("--owner", required=True)
     adapter = commands.add_parser("adapter")
     adapter.add_argument("--path", type=Path, required=True)
     adapter.add_argument("--repo", required=True)
@@ -197,6 +291,10 @@ def main() -> None:
     api = HfApi()
     if args.command == "datasets":
         logger.info(json.dumps(publish_datasets(api, args.splits, args.rollouts, args.owner)))
+    elif args.command == "search-train":
+        logger.info(json.dumps({"train": publish_search_train(api, args.archive, args.rollouts, args.owner)}))
+    elif args.command == "search-eval":
+        logger.info(json.dumps({"eval": publish_search_eval(api, args.archive, args.owner)}))
     else:
         logger.info(json.dumps({"adapter": publish_adapter(api, args.path, args.repo, args.train_repo)}))
 

@@ -26,6 +26,7 @@ N_BINS = 10
 N_BOOTSTRAP = 2000
 
 _ANSWER_TAG = re.compile(r"<answer>(.*?)</answer>", re.DOTALL)
+_PRIOR_LINE = re.compile(r"^\W*prior\W*:?\s*\**\s*(\d*\.\d+|[01])\b", re.IGNORECASE | re.MULTILINE)
 _PLAIN_DECIMAL = re.compile(r"^(?:\d+\.\d+|\d+|\.\d+)$")
 _METRICS = ("brier", "log_score", "ece", "reliability", "resolution", "uncertainty")
 
@@ -123,6 +124,15 @@ def extract_probability(content: str) -> float | None:
     if not math.isfinite(value) or value < 0.0 or value > 1.0:
         return None
     return value
+
+
+def extract_prior(content: str) -> float | None:
+    """The decimal in [0, 1] on the last ``Prior:`` line of ``content``, or None."""
+    matches = _PRIOR_LINE.findall(content)
+    if not matches:
+        return None
+    value = float(matches[-1])
+    return value if 0.0 <= value <= 1.0 else None
 
 
 def paper_log_reward(p: float | None, y: int) -> float:

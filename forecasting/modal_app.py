@@ -375,6 +375,8 @@ def _evaluate(
     limit: int,
     max_tokens: int,
     batch_size: int = 0,
+    search: bool = False,
+    news_db: str = "",
 ) -> dict:
     _prepare()
     argv = [
@@ -400,6 +402,10 @@ def _evaluate(
         argv.extend(["--max-tokens", str(max_tokens)])
     if batch_size > 0:
         argv.extend(["--batch-size", str(batch_size)])
+    if search:
+        argv.append("--search")
+    if news_db:
+        argv.extend(["--news-db", news_db])
     try:
         _run(argv)
     finally:
@@ -426,8 +432,11 @@ def evaluate(
     adapter: str = "",
     limit: int = 0,
     max_tokens: int = 0,
+    search: bool = False,
+    news_db: str = "",
 ) -> dict:
-    """``python -m forecasting.eval`` on vLLM and one H200. ``out_path`` is on the volume, outside the repo."""
+    """``python -m forecasting.eval`` on vLLM and one H200. ``out_path`` is on the volume, outside the repo. ``search``
+    answers with the archive tools over each row's ``docs`` and, given ``news_db``, the shared news archive."""
     return _evaluate(
         "vllm",
         data_path=data_path,
@@ -437,7 +446,50 @@ def evaluate(
         adapter=adapter,
         limit=limit,
         max_tokens=max_tokens,
+        search=search,
+        news_db=news_db,
     )
+
+
+@app.function(
+    image=vllm_image,
+    gpu="H200",
+    timeout=7200,
+    volumes=VOLUMES,
+    secrets=[secret],
+    retries=0,
+    max_containers=1,
+    scaledown_window=5,
+)
+def rollouts(
+    data_path: str,
+    out_path: str,
+    train_out_path: str,
+    permuted_out_path: str,
+    split: str = "train",
+    limit: int = 0,
+    completions: int = 8,
+    max_tokens: int = 2048,
+    max_generation_seconds: int = 3000,
+    adapter: str = "",
+    news_db: str = "",
+) -> dict:
+    """Multi-turn archive-tool rollouts and their main and permuted training rows (``forecasting.agent``), one H200."""
+    _prepare()
+    stats = str(Path(out_path).with_suffix(".stats.json"))
+    argv = [sys.executable, "-m", "forecasting.agent", "--data", data_path, "--split", split, "--limit", str(limit)]
+    argv += ["--out", out_path, "--train-out", train_out_path, "--permuted-out", permuted_out_path, "--stats", stats]
+    argv += ["--completions", str(completions), "--max-tokens", str(max_tokens)]
+    argv += ["--max-generation-seconds", str(max_generation_seconds)]
+    if adapter:
+        argv.extend(["--adapter", adapter])
+    if news_db:
+        argv.extend(["--news-db", news_db])
+    try:
+        _run(argv)
+    finally:
+        volume.commit()
+    return _read_json(Path(stats))
 
 
 @train_app.function(
@@ -496,7 +548,15 @@ def export_ema(run_dir: str, steps: str) -> list[str]:
     max_containers=1,
     scaledown_window=5,
 )
-def select_dev(run_dir: str, steps: str, out_path: str, data_path: str, seeds: str = "0,1") -> dict:
+def select_dev(
+    run_dir: str,
+    steps: str,
+    out_path: str,
+    data_path: str,
+    seeds: str = "0,1",
+    search: bool = False,
+    news_db: str = "",
+) -> dict:
     """Raw and EMA adapters of each listed step, scored on ``dev`` from one vLLM server (``export_ema`` first)."""
     _prepare()
     candidates = []
@@ -505,6 +565,10 @@ def select_dev(run_dir: str, steps: str, out_path: str, data_path: str, seeds: s
         candidates += [f"raw-{step}={checkpoint}", f"ema-{step}={checkpoint / 'ema-adapter'}"]
     argv = [sys.executable, "-m", "forecasting.eval", "--backend", "vllm", "--data", data_path, "--split", "dev"]
     argv += ["--seeds", *seeds.split(","), "--out", out_path, "--candidates", *candidates]
+    if search:
+        argv.append("--search")
+    if news_db:
+        argv.extend(["--news-db", news_db])
     try:
         _run(argv)
     finally:

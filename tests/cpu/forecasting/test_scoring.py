@@ -15,6 +15,7 @@ from forecasting.scoring import (
     brier,
     diff_in_diff_cluster_bootstrap,
     ece,
+    extract_prior,
     extract_probability,
     log_score,
     malformed_rate,
@@ -57,6 +58,21 @@ def test_extraction_rejects_anything_but_a_plain_probability(content):
 
 def test_a_probability_outside_the_answer_string_is_missing():
     assert extract_probability("The chance is high.") is None
+
+
+@pytest.mark.parametrize(
+    ("content", "prior"),
+    [
+        ("Prior: 0.3\nEvidence: none found\nUpdate: none\n<answer>0.3</answer>", 0.3),
+        ("**Prior:** .25\nUpdate: up\n<answer>0.6</answer>", 0.25),
+        ("- prior: 1\n<answer>0.9</answer>", 1.0),
+        ("The prior is about 0.3, so <answer>0.4</answer>", None),
+        ("Prior: 30%\n<answer>0.4</answer>", None),
+        ("Prior: 1.5\n<answer>0.4</answer>", None),
+    ],
+)
+def test_prior_is_the_decimal_on_a_prior_line(content, prior):
+    assert extract_prior(content) == prior
 
 
 def test_paper_log_reward_matches_the_clamped_log_score():

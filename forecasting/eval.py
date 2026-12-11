@@ -21,7 +21,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from forecasting import generate, prompts, scoring
+from forecasting import agent, generate, prompts, scoring, search_env
+from forecasting.news_archive import NewsArchive
 
 logger = logging.getLogger(__name__)
 
@@ -271,14 +272,21 @@ def resolve_backend(requested: str) -> str:
 
 
 def _jobs(
-    prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]], seeds: list[int], models: list[str]
+    prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]],
+    seeds: list[int],
+    models: list[str],
+    search: bool,
+    news_db: Path | None,
 ) -> list[dict[str, Any]]:
+    news = NewsArchive(news_db) if news_db else None
+    archives = {row["id"]: search_env.build_archive(row, news) for row, _ in prepared} if search else {}
     return [
         {
             "key": f"{model}\n{row['id']}\n{seed}",
             "messages": messages,
             "model": model,
             "seed": generate.request_seed(row["id"], 0, seed, per_sample=False),
+            **({"archive": archives[row["id"]]} if search else {}),
         }
         for model in models
         for seed in seeds
@@ -287,19 +295,35 @@ def _jobs(
 
 
 def _complete(args: argparse.Namespace, base_url: str, jobs: list[dict[str, Any]], api_key: str = "") -> dict:
-    results, errors = generate.complete_jobs(
-        base_url,
-        jobs,
-        workers=args.workers,
-        deadline=time.monotonic() + args.max_seconds,
-        temperature=args.temperature,
-        top_p=args.top_p,
-        max_tokens=args.max_tokens,
-        reasoning_effort=args.reasoning_effort,
-        timeout=args.request_timeout,
-        api_key=api_key,
-        attempts=8 if api_key else 3,
-    )
+    deadline = time.monotonic() + args.max_seconds
+    attempts = 8 if api_key else 3
+    if args.search:
+        sampling = agent.Sampling(
+            temperature=args.temperature,
+            top_p=args.top_p,
+            max_tokens=args.max_tokens,
+            reasoning_effort=args.reasoning_effort,
+            timeout=args.request_timeout,
+            api_key=api_key,
+            attempts=attempts,
+        )
+        results, errors = agent.complete_episodes(
+            base_url, jobs, workers=args.workers, deadline=deadline, sampling=sampling
+        )
+    else:
+        results, errors = generate.complete_jobs(
+            base_url,
+            jobs,
+            workers=args.workers,
+            deadline=deadline,
+            temperature=args.temperature,
+            top_p=args.top_p,
+            max_tokens=args.max_tokens,
+            reasoning_effort=args.reasoning_effort,
+            timeout=args.request_timeout,
+            api_key=api_key,
+            attempts=attempts,
+        )
     if errors or len(results) != len(jobs):
         raise RuntimeError(f"eval incomplete ({len(results)}/{len(jobs)}). errors:\n" + "\n".join(errors[:12]))
     return results
@@ -315,20 +339,74 @@ def _sample_vllm(
     longest = max(
         len(generate.prompt_token_ids(tokenizer, messages, args.reasoning_effort)) for _, messages in prepared
     )
+    model_len = agent.EPISODE_MODEL_LEN if args.search else generate.context_length(longest, args.max_tokens)
     command = generate.build_serve_command(
         model=args.model,
         revision=args.revision,
         template=str(args.template),
         served_model_name=args.served_model_name,
         port=args.port,
-        max_model_len=generate.context_length(longest, args.max_tokens),
+        max_model_len=model_len,
         max_num_seqs=args.max_num_seqs,
         gpu_memory_utilization=args.gpu_memory_utilization,
         loras=loras,
     )
     log_path = args.out / "vllm.log"
     with generate.VllmServer(command, port=args.port, log_path=log_path, boot_timeout=args.boot_timeout) as server:
-        return _complete(args, server.base_url, _jobs(prepared, args.seeds, models))
+        results = _complete(args, server.base_url, _jobs(prepared, args.seeds, models, args.search, args.news_db))
+    # vLLM counts no reasoning tokens for this reasoning parser (it reports 0 or none), so they are counted here.
+    for record in results.values():
+        record["reasoning_tokens"] = sum(
+            len(tokenizer.encode(text, add_special_tokens=False)) for text in _reasoning_texts(record) if text
+        )
+    return results
+
+
+def _reasoning_texts(record: dict[str, Any]) -> list[str]:
+    """Every turn's reasoning: an episode's assistant turns, or the one completion's."""
+    if "messages" in record:
+        return [message["reasoning_content"] for message in record["messages"] if message["role"] == "assistant"]
+    return [record["reasoning_content"]]
+
+
+def usage_summary(predictions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Mean output and reasoning tokens and, for tool episodes, calls per question, the forced-answer rate and the
+    episode wall time under the eval's concurrency."""
+    count = len(predictions)
+    summary: dict[str, Any] = {"completion_tokens_mean": sum(row["completion_tokens"] for row in predictions) / count}
+    reasoning = [row.get("reasoning_tokens") for row in predictions]
+    if None not in reasoning:
+        summary["reasoning_tokens_mean"] = sum(reasoning) / count
+    if "tool_calls" in predictions[0]:
+        summary["tool_calls_mean"] = sum(row["tool_calls"] for row in predictions) / count
+        summary["no_tool_rate"] = sum(not row["tool_calls"] for row in predictions) / count
+        summary["forced_rate"] = sum(row["forced"] for row in predictions) / count
+        summary["turns_mean"] = sum(row["turns"] for row in predictions) / count
+        summary["episode_seconds"] = generate.percentiles([row["seconds"] for row in predictions])
+        summary["forced_retry_rate"] = sum(bool(row["forced_retries"]) for row in predictions) / count
+        summary["revision"] = revision_summary(predictions)
+    return summary
+
+
+def revision_summary(predictions: list[dict[str, Any]]) -> dict[str, Any]:
+    """How the stated prior and the final answer score on the rows that give both, and how far the evidence moved
+    the forecast: the Brier gain from prior to answer isolates the retrieval-driven revision."""
+    paired = [row for row in predictions if row["prior"] is not None and row["probability"] is not None]
+    if not paired:
+        return {"paired": 0}
+    labels = [row["label"] for row in paired]
+    finals = [row["probability"] for row in paired]
+    priors = [row["prior"] for row in paired]
+    return {
+        "paired": len(paired),
+        "prior_rate": len(paired) / len(predictions),
+        "prior_brier": scoring.brier(priors, labels),
+        "final_brier": scoring.brier(finals, labels),
+        "mean_abs_revision": sum(abs(f - p) for f, p in zip(finals, priors, strict=True)) / len(paired),
+        "toward_outcome_rate": sum((f - p) * (2 * y - 1) > 0 for f, p, y in zip(finals, priors, labels, strict=True))
+        / len(paired),
+        "unrevised_rate": sum(f == p for f, p in zip(finals, priors, strict=True)) / len(paired),
+    }
 
 
 def _sample_hf(
@@ -375,23 +453,38 @@ def _write_result(
         for row, _messages in prepared:
             record = results[f"{request_model}\n{row['id']}\n{seed}"]
             content = record["content"]
-            predictions.append(
-                {
-                    "id": row["id"],
-                    "seed": seed,
-                    "label": row["label"],
-                    "probability": scoring.extract_probability(content),
-                    "content": content,
-                    "reasoning_content": record["reasoning_content"],
-                    "finish_reason": record["finish_reason"],
-                    "prompt_tokens": record["prompt_tokens"],
-                    "completion_tokens": record["completion_tokens"],
-                    "model": request_model,
-                }
-            )
+            prediction = {
+                "id": row["id"],
+                "seed": seed,
+                "label": row["label"],
+                "probability": scoring.extract_probability(content),
+                "content": content,
+                "reasoning_content": record["reasoning_content"],
+                "finish_reason": record["finish_reason"],
+                "prompt_tokens": record["prompt_tokens"],
+                "completion_tokens": record["completion_tokens"],
+                "reasoning_tokens": record.get("reasoning_tokens"),
+                "model": request_model,
+            }
+            if args.search:
+                prediction.update(
+                    {
+                        "tool_calls": record["tool_calls"],
+                        "turns": len(record["turns"]),
+                        "turn_prompt_tokens": [turn["prompt_tokens"] for turn in record["turns"]],
+                        "forced": record["forced"],
+                        "forced_retries": record["forced_retries"],
+                        "prior": scoring.extract_prior(content),
+                        "seconds": record["seconds"],
+                        "messages": record["messages"],
+                    }
+                )
+            predictions.append(prediction)
     metrics = score_predictions(predictions)
     payload = {
         **metrics,
+        "usage": usage_summary(predictions),
+        "search": args.search,
         "model": args.model,
         "revision": "" if backend == "openrouter" else args.revision,
         "adapter": adapter,
@@ -428,14 +521,23 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
     """Sample one completion per item per seed, score, and write the output directory. With ``--candidates`` one
     vLLM server scores every adapter, each into ``out/NAME``, and ``out/selection.json`` lists their metrics."""
     rows = load_forecast_rows(args.data, args.split, args.limit)
-    prepared = [(row, generate.validate_messages(prompts.build_messages(row), row["id"])) for row in rows]
+    if args.search:
+        built = [prompts.build_search_messages(row, search_env.MAX_TOOL_TURNS) for row in rows]
+    else:
+        built = [prompts.build_messages(row) for row in rows]
+    prepared = [
+        (row, generate.validate_messages(messages, row["id"])) for row, messages in zip(rows, built, strict=True)
+    ]
     backend = resolve_backend(args.backend)
+    if args.search and backend == "hf":
+        raise SystemExit("--search runs tool episodes on vllm or openrouter, not the hf backend")
     started = time.monotonic()
     if backend == "openrouter":
         api_key = os.environ.get("OPENROUTER_API_KEY", "")
         if not api_key:
             raise SystemExit("--backend openrouter needs OPENROUTER_API_KEY")
-        results = _complete(args, OPENROUTER_URL, _jobs(prepared, args.seeds, [args.model]), api_key)
+        jobs = _jobs(prepared, args.seeds, [args.model], args.search, args.news_db)
+        results = _complete(args, OPENROUTER_URL, jobs, api_key)
         return _write_result(
             args,
             prepared,
@@ -518,11 +620,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--request-timeout", type=float, default=900)
     parser.add_argument("--max-seconds", type=float, default=5400)
     parser.add_argument("--n-resamples", type=int)
+    parser.add_argument("--search", action="store_true", help="answer with the archive tools over each row's docs")
+    parser.add_argument("--news-db", type=Path, help="with --search, also search this CC-NEWS archive")
     args = parser.parse_args(argv)
     if args.seeds is None:
         args.seeds = [0, 1, 2]
     if args.control and not args.compare:
         parser.error("--control requires --compare")
+    if args.news_db and not args.search:
+        parser.error("--news-db requires --search")
     if args.compare and (args.data or args.out):
         parser.error("pass either --compare or --data/--out, not both")
     if args.compare:
