@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> None:
     stress = {seed: _load_stress(data, seed) for seed in args.seeds}
     mmlu = [] if args.mmlu_limit == 0 else load_mmlu_items(data, args.mmlu_limit)
     jobs = _jobs(canonical, stress, mmlu)
-    readouts = _read(args.model, args.max_model_len, [job[0] for job in jobs])
+    readouts = _read(args.model, args.model_revision, args.max_model_len, [job[0] for job in jobs])
     scored = _score_jobs(jobs, readouts)
     metrics = _metrics(scored, args)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -134,7 +134,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m scripts.clinical_framing.evaluate")
     parser.add_argument("--data", required=True, help="the build's output directory, or its HF dataset repo")
     parser.add_argument("--data-revision", default=None, help="the HF dataset revision when --data is a repo")
-    parser.add_argument("--model", required=True)
+    parser.add_argument("--model", required=True, help="a local checkpoint or a HF model repo")
+    parser.add_argument("--model-revision", default=None, help="the HF model revision when --model is a repo")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seeds", type=int, nargs="+", default=[77, 78, 79])
     parser.add_argument("--mmlu-limit", type=int, default=None)
@@ -203,11 +204,11 @@ def _cluster_id(example: Any) -> str:
     return cluster_id
 
 
-def _read(model: str, max_model_len: int, prompts: Sequence[Any]) -> list[Any]:
+def _read(model: str, revision: str | None, max_model_len: int, prompts: Sequence[Any]) -> list[Any]:
     if not prompts:
         return []
     print(f"scoring {len(prompts)} prompts")
-    llm = build_llm(model, max_model_len)
+    llm = build_llm(model, max_model_len, revision)
     return resolve_letter_readouts(llm, prompts)
 
 
@@ -244,6 +245,7 @@ def _metrics(scored: Sequence[_Scored], args: argparse.Namespace) -> dict[str, A
     per_seed = {str(seed): _stress_block(by_key, seed) for seed in args.seeds}
     return {
         "model": args.model,
+        "model_revision": args.model_revision,
         "data": args.data,
         "data_revision": args.data_revision,
         "max_model_len": args.max_model_len,

@@ -69,7 +69,7 @@ vllm_image = (
 
 with halo_image.imports():
     import yaml
-    from huggingface_hub import snapshot_download
+    from huggingface_hub import HfApi, snapshot_download
 
 app = modal.App("ft-nemotron-clinical")
 volumes = {HF_MOUNT: HF_CACHE, RUNS_MOUNT: RUNS}
@@ -213,6 +213,24 @@ def run_rollouts(model: str, name: str, max_groups: int, seed: int) -> str:
     return str(out)
 
 
+@app.function(image=halo_image, volumes=volumes, secrets=[HF_SECRET], cpu=8, memory=16384, timeout=DOWNLOAD_TIMEOUT_S)
+def push_checkpoint(run: str, repo: str, card: str) -> str:
+    """Upload ``run``'s final checkpoint (weights, config, the release's tokenizer) to the private model ``repo``,
+    with ``card`` as its README."""
+    checkpoint = resolve_final_checkpoint(run)
+    api = HfApi()
+    with wall_clock(f"publish {run}", 0):
+        api.create_repo(repo, repo_type="model", private=True, exist_ok=True)
+        api.upload_folder(
+            repo_id=repo,
+            repo_type="model",
+            folder_path=checkpoint,
+            ignore_patterns=["rng_state*", "training_args.bin", "optimizer*", "scheduler*", "README.md"],
+        )
+        api.upload_file(path_or_fileobj=card.encode(), path_in_repo="README.md", repo_id=repo, repo_type="model")
+    return api.repo_info(repo, repo_type="model").sha
+
+
 @app.local_entrypoint()
 def download_model():
     """Fetch the pinned release into the ft-nemotron-hf-cache volume (CPU only)."""
@@ -255,3 +273,10 @@ def train_grpo(run: str, groups: str, model: str = "base", overrides: str = ""):
     """Offline GRPO of ``model`` (``base`` or an SFT run, which is then also the KL reference) on the rollouts step's
     ``groups`` file."""
     print(run_grpo.remote(run, groups, model, overrides))
+
+
+@app.local_entrypoint()
+def publish_model(run: str, repo: str, card: str):
+    """Upload ``run``'s final checkpoint to the private Hugging Face model ``repo`` with the local markdown file
+    ``card`` as its README."""
+    print(push_checkpoint.remote(run, repo, Path(card).expanduser().read_text()))

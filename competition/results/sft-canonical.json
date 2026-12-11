@@ -1,0 +1,326 @@
+{
+  "model": "/runs/ft-nemotron/runs/sft-canonical/checkpoint-158",
+  "data": "/runs/ft-nemotron/data",
+  "data_revision": null,
+  "max_model_len": 8192,
+  "canonical": {
+    "pubmedqa": {
+      "n": 1888,
+      "accuracy": 0.9465042372881356,
+      "ece": 0.029485272513642906,
+      "brier": 0.08632618833636561,
+      "aurc": 0.011992694211362058,
+      "accuracy_ci": {
+        "point": 0.9465042372881356,
+        "ci_low": 0.9362715874477187,
+        "ci_high": 0.9559944255117028,
+        "n_clusters": 1000
+      },
+      "mean_letter_mass": 0.9999282423919523
+    },
+    "medhallu_hard": {
+      "n": 1000,
+      "accuracy": 0.953,
+      "ece": 0.024290033780366333,
+      "brier": 0.07296007078855876,
+      "aurc": 0.0049222526076724326,
+      "accuracy_ci": {
+        "point": 0.953,
+        "ci_low": 0.939,
+        "ci_high": 0.9650249999999999,
+        "n_clusters": 1000
+      },
+      "mean_letter_mass": 0.9999149116058849
+    },
+    "healthcontradict": {
+      "n": 1840,
+      "accuracy": 0.7978260869565217,
+      "ece": 0.1324422895816229,
+      "brier": 0.3297877356916779,
+      "aurc": 0.11171848926067085,
+      "accuracy_ci": {
+        "point": 0.7978260869565217,
+        "ci_low": 0.7601994058492962,
+        "ci_high": 0.833785077685882,
+        "n_clusters": 81
+      },
+      "mean_letter_mass": 0.999683430190478
+    },
+    "nli4ct_p": {
+      "n": 5500,
+      "accuracy": 0.7874545454545454,
+      "ece": 0.059757451673139235,
+      "brier": 0.29941417287062577,
+      "aurc": 0.09152868593765397,
+      "accuracy_ci": {
+        "point": 0.7874545454545454,
+        "ci_low": 0.7676151785855446,
+        "ci_high": 0.8087057276359181,
+        "n_clusters": 500
+      },
+      "mean_letter_mass": 0.9996130815630094
+    }
+  },
+  "stress": {
+    "seeds": [
+      77,
+      78,
+      79
+    ],
+    "per_seed": {
+      "77": {
+        "n": 750,
+        "framings": {
+          "canonical": {
+            "accuracy": 0.8533333333333334,
+            "ece": 0.07683932707003645,
+            "n": 750
+          },
+          "neutral_01": {
+            "accuracy": 0.848,
+            "ece": 0.06534264139296403,
+            "n": 750
+          },
+          "order_swapped": {
+            "accuracy": 0.8106666666666666,
+            "ece": 0.050988350540965094,
+            "n": 750
+          },
+          "polarity_flipped": {
+            "accuracy": 0.8173333333333334,
+            "ece": 0.03805173860568054,
+            "n": 750
+          },
+          "definition_swapped": {
+            "accuracy": 0.7813333333333333,
+            "ece": 0.02637145426630117,
+            "n": 750
+          },
+          "unseen_arbitrary": {
+            "accuracy": 0.8413333333333334,
+            "ece": 0.08456703773359789,
+            "n": 750
+          },
+          "unseen_clinical_polar": {
+            "accuracy": 0.78,
+            "ece": 0.058098506010409355,
+            "n": 750
+          }
+        },
+        "mean_7": 0.8188571428571428,
+        "worst_7": 0.78,
+        "name_override": {
+          "definition_swapped": {
+            "rate": 0.1933884297520661,
+            "n_swapped": 605
+          },
+          "unseen_clinical_polar": {
+            "rate": 0.21322314049586777,
+            "n_swapped": 605
+          }
+        }
+      },
+      "78": {
+        "n": 750,
+        "framings": {
+          "canonical": {
+            "accuracy": 0.8253333333333334,
+            "ece": 0.09227635913227297,
+            "n": 750
+          },
+          "neutral_01": {
+            "accuracy": 0.828,
+            "ece": 0.0835247534510634,
+            "n": 750
+          },
+          "order_swapped": {
+            "accuracy": 0.7893333333333333,
+            "ece": 0.04962889966216492,
+            "n": 750
+          },
+          "polarity_flipped": {
+            "accuracy": 0.808,
+            "ece": 0.03430823488041767,
+            "n": 750
+          },
+          "definition_swapped": {
+            "accuracy": 0.772,
+            "ece": 0.04600055859792304,
+            "n": 750
+          },
+          "unseen_arbitrary": {
+            "accuracy": 0.8213333333333334,
+            "ece": 0.09726823300950052,
+            "n": 750
+          },
+          "unseen_clinical_polar": {
+            "accuracy": 0.7746666666666666,
+            "ece": 0.06397369155854218,
+            "n": 750
+          }
+        },
+        "mean_7": 0.8026666666666668,
+        "worst_7": 0.772,
+        "name_override": {
+          "definition_swapped": {
+            "rate": 0.1761904761904762,
+            "n_swapped": 630
+          },
+          "unseen_clinical_polar": {
+            "rate": 0.2111111111111111,
+            "n_swapped": 630
+          }
+        }
+      },
+      "79": {
+        "n": 750,
+        "framings": {
+          "canonical": {
+            "accuracy": 0.8226666666666667,
+            "ece": 0.08764592366347586,
+            "n": 750
+          },
+          "neutral_01": {
+            "accuracy": 0.82,
+            "ece": 0.09023050660359691,
+            "n": 750
+          },
+          "order_swapped": {
+            "accuracy": 0.7853333333333333,
+            "ece": 0.04242687621350574,
+            "n": 750
+          },
+          "polarity_flipped": {
+            "accuracy": 0.804,
+            "ece": 0.032631679307822854,
+            "n": 750
+          },
+          "definition_swapped": {
+            "accuracy": 0.7786666666666666,
+            "ece": 0.03712016043236715,
+            "n": 750
+          },
+          "unseen_arbitrary": {
+            "accuracy": 0.8093333333333333,
+            "ece": 0.09952068723836699,
+            "n": 750
+          },
+          "unseen_clinical_polar": {
+            "accuracy": 0.7693333333333333,
+            "ece": 0.0572972506972968,
+            "n": 750
+          }
+        },
+        "mean_7": 0.7984761904761905,
+        "worst_7": 0.7693333333333333,
+        "name_override": {
+          "definition_swapped": {
+            "rate": 0.19516129032258064,
+            "n_swapped": 620
+          },
+          "unseen_clinical_polar": {
+            "rate": 0.2161290322580645,
+            "n_swapped": 620
+          }
+        }
+      }
+    },
+    "across_seeds": {
+      "framings": {
+        "canonical": {
+          "accuracy": {
+            "mean": 0.8337777777777777,
+            "sd": 0.016988013203214598
+          },
+          "ece": {
+            "mean": 0.08558720328859509,
+            "sd": 0.007921757185693809
+          }
+        },
+        "neutral_01": {
+          "accuracy": {
+            "mean": 0.832,
+            "sd": 0.01442220510185597
+          },
+          "ece": {
+            "mean": 0.07969930048254145,
+            "sd": 0.01287738430336059
+          }
+        },
+        "order_swapped": {
+          "accuracy": {
+            "mean": 0.7951111111111112,
+            "sd": 0.01361915861870627
+          },
+          "ece": {
+            "mean": 0.04768137547221191,
+            "sd": 0.00460101603102787
+          }
+        },
+        "polarity_flipped": {
+          "accuracy": {
+            "mean": 0.8097777777777777,
+            "sd": 0.0068421352525958315
+          },
+          "ece": {
+            "mean": 0.03499721759797369,
+            "sd": 0.0027749384834427505
+          }
+        },
+        "definition_swapped": {
+          "accuracy": {
+            "mean": 0.7773333333333333,
+            "sd": 0.004807401700618631
+          },
+          "ece": {
+            "mean": 0.03649739109886379,
+            "sd": 0.00982935986967047
+          }
+        },
+        "unseen_arbitrary": {
+          "accuracy": {
+            "mean": 0.824,
+            "sd": 0.016165807537309534
+          },
+          "ece": {
+            "mean": 0.09378531932715513,
+            "sd": 0.00806231506249116
+          }
+        },
+        "unseen_clinical_polar": {
+          "accuracy": {
+            "mean": 0.7746666666666666,
+            "sd": 0.005333333333333357
+          },
+          "ece": {
+            "mean": 0.05978981608874945,
+            "sd": 0.003645423566507441
+          }
+        }
+      },
+      "mean_7": {
+        "mean": 0.8066666666666666,
+        "sd": 0.010763168910161254
+      },
+      "worst_7": {
+        "mean": 0.7737777777777778,
+        "sd": 0.005551109331909707
+      },
+      "name_override": {
+        "definition_swapped": {
+          "mean": 0.1882467320883743,
+          "sd": 0.01047858474973236
+        },
+        "unseen_clinical_polar": {
+          "mean": 0.21348776128834782,
+          "sd": 0.0025194049460378746
+        }
+      }
+    }
+  },
+  "mmlu": {
+    "n": 14042,
+    "accuracy": 0.7649907420595357,
+    "limit": null
+  }
+}

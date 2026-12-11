@@ -23,7 +23,7 @@ class LetterReadout:
     letter_mass: float
 
 
-def build_llm(model: str, max_model_len: int) -> Any:
+def build_llm(model: str, max_model_len: int, revision: str | None = None) -> Any:
     """A single-GPU Lightning engine: float32 Mamba cache, no speculation, no LoRA.
 
     ``logprobs_mode`` stays ``raw_logprobs`` so letter scores are the full-vocabulary
@@ -35,6 +35,8 @@ def build_llm(model: str, max_model_len: int) -> Any:
         raise ValueError("max_model_len must leave room for the prompt and one letter")
     return LLM(
         model=model,
+        revision=revision,
+        tokenizer_revision=revision,
         tensor_parallel_size=1,
         max_model_len=max_model_len,
         mamba_ssm_cache_dtype="float32",
