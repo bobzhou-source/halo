@@ -1,6 +1,6 @@
 #!/usr/bin/env python
-"""The roster of :func:`halo.callbacks.factory.build_run_callbacks`: its order, the balancing callback per mode, and
-the refusal of an unresolved mode."""
+"""The roster of :func:`halo.callbacks.factory.build_run_callbacks`: its order, the balancing callback per mode, the
+Polyak EMA a trainer config declares, and the refusal of an unresolved mode."""
 
 from types import SimpleNamespace
 
@@ -41,10 +41,10 @@ def _every_callback_args() -> SimpleNamespace:
     )
 
 
-def _roster(balancing_mode: str) -> list[str]:
+def _roster(balancing_mode: str, **training_fields) -> list[str]:
     callbacks = build_run_callbacks(
         _every_callback_args(),
-        SimpleNamespace(logging_steps=1, gradient_accumulation_steps=1),
+        SimpleNamespace(logging_steps=1, gradient_accumulation_steps=1, **training_fields),
         _moe_model(),
         _NO_PARALLELISM,
         balancing_mode=balancing_mode,
@@ -68,6 +68,18 @@ def test_the_roster_order(balancing_mode, balancing_callback):
         "_GenerateStandIn",
         "EfficiencyCallback",
         balancing_callback,
+        "TorchProfilerCallback",
+    ]
+
+
+@pytest.mark.parametrize(("decay", "expected"), [(None, []), (0.99, ["PolyakEMACallback"])])
+def test_a_declared_polyak_ema_decay_adds_the_ema_callback(decay, expected):
+    assert _roster("none", polyak_ema_decay=decay) == [
+        "ParameterStatsCallback",
+        "_GenerateStandIn",
+        "EfficiencyCallback",
+        "MoEMetricsCallback",
+        *expected,
         "TorchProfilerCallback",
     ]
 

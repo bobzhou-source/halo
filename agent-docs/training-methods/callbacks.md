@@ -17,6 +17,7 @@ Scripts assemble them in `configure_balancing_and_build_callbacks(...)` (`halo/e
 | `PhaseTimerCallback` | The `reduce` and `optimizer` phases and the step boundary of the on-policy GRPO [phase times](async-grpo/monitoring.md#phase-times) | `log_phase_times: true`, registered by the trainer |
 | `GradientCheckpointingPlanCallback` | Relaxes gradient checkpointing to what the memory budget needs | `gradient_checkpointing_plan: auto` |
 | `VariableSchedulerCallback` | Schedules a model attribute | Added by SMPO (`use_margin_schedule`) and offline GRPO (`initial_min_log_prob`) |
+| `PolyakEMACallback` | fp32 Polyak EMA of the trainable weights, swapped in at train end | offline GRPO `polyak_ema_decay` |
 | `MtpAcceptanceGate` | Fails a head fit whose held-out acceptance fell | `mtp_train_scope: head_only` with `mtp_min_acceptance_gain` set ([MTP heads](../optimization/mtp-heads.md#acceptance)) |
 | `TokenMixCheckpointCallback` | Writes the token mix's fingerprint into each checkpoint's `trainer_state.json` for the resume check | Added by `scripts/training/sft.py` on a `token_sources` run ([Pre-training](pretraining.md#training-from-datatrove-token-folders)) |
 
@@ -147,6 +148,15 @@ VariableSchedulerCallback("min_log_prob", -2.0, -5.0)
 ```
 
 The attribute lands on the model the Trainer passes in, unwrapped past a DDP/FSDP `.module`, so the value the loss reads is the scheduled one. It moves linearly from `initial_value` to `final_value` over `max_steps`, then holds; a run with no training steps raises at train begin.
+
+### PolyakEMACallback
+
+Keeps an fp32 shadow of each trainable parameter (`halo/callbacks/polyak_ema.py`) and moves it toward the trained weights in `on_optimizer_step`: `shadow ← decay·shadow + (1 − decay)·θ`. `build_run_callbacks` adds it when the trainer config declares a non-null `polyak_ema_decay`.
+
+- **Local tensors only.** The shadow holds each rank's own tensor of a parameter: an FSDP2 or TP shard's local tensor, an EP rank's FSDP-ignored experts, a pipeline stage's weights, a LoRA adapter. It costs 4 bytes per local trainable parameter on that parameter's device, and the update and the train-end swap run no collective. A non-fp32 parameter is upcast one tensor at a time.
+- **Checkpoints.** On a step its hooks see armed for saving, every rank writes `polyak_ema/rank-RRRRR-of-WWWWW.safetensors` into `checkpoint-N` before the trainer's save, so a crash leaves a step directory without `trainer_state.json`, which a resume passes over; a save decided later (`save_strategy: best`) is written in `on_save`. A failed write raises on every rank.
+- **Resume** reads the shadow from the resumed checkpoint and raises on every rank where any rank's file is missing, belongs to another step, or holds other parameter names or shapes. On a filesystem each node mounts alone, a rank finds its file only where the rank that wrote it ran.
+- **Train end.** `on_train_end` copies the shadow into the parameters' local tensors and frees it; the script's `save_model()` then exports the EMA weights.
 
 ## MoE balancing modes
 

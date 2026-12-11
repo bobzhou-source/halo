@@ -10,6 +10,7 @@ from halo.callbacks.balancing import BalancingBiasCallback
 from halo.callbacks.efficiency import EfficiencyCallback
 from halo.callbacks.moe_metrics import MoEMetricsCallback
 from halo.callbacks.parameter_stats import ParameterStatsCallback
+from halo.callbacks.polyak_ema import PolyakEMACallback
 from halo.callbacks.torch_profiler import TorchProfilerCallback
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.models.moe.balancing import BIAS_UPDATE_MODES, BalancingMode
@@ -35,9 +36,9 @@ def build_run_callbacks(
     generate_callback: TrainerCallback | None = None,
     max_seq_len: int | None = None,
 ) -> list[TrainerCallback | type[TrainerCallback]]:
-    """The callbacks ``args`` enable, in roster order. Runs no collective. Enabling the efficiency callback sets
-    ``include_num_input_tokens_seen="all"``; ``max_seq_len`` is its length bound where the declared length fields do
-    not sum to one (a multi-turn RL trajectory)."""
+    """The callbacks ``args`` and ``training_config`` enable, in roster order. Runs no collective. Enabling the
+    efficiency callback sets ``include_num_input_tokens_seen="all"``; ``max_seq_len`` is its length bound where the
+    declared length fields do not sum to one (a multi-turn RL trajectory)."""
     if balancing_mode == "auto":
         raise ValueError("build_run_callbacks needs the balancing mode configure_moe_balancing resolved, got 'auto'.")
     routing = resolve_moe_routing(model)
@@ -88,6 +89,11 @@ def build_run_callbacks(
                 log_every_n_steps=_metric_log_period(training_config),
             )
         )
+
+    # Not every trainer config declares the field.
+    polyak_ema_decay = getattr(training_config, "polyak_ema_decay", None)
+    if polyak_ema_decay is not None:
+        callbacks.append(PolyakEMACallback(polyak_ema_decay))
 
     if args.enable_torch_profiler:
         callbacks.append(

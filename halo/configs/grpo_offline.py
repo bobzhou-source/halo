@@ -114,6 +114,14 @@ class OfflineGRPOConfig(
             "or 'reinforce' (L = -log π·A, unscaled, more aggressive and less stable offline)."
         },
     )
+    polyak_ema_decay: float | None = field(
+        default=None,
+        metadata={
+            "help": "Decay of a Polyak EMA of the trainable weights, in (0, 1), updated after every optimizer step; "
+            "the run exports the EMA weights at its end, while each checkpoint keeps the trained weights and the "
+            "EMA state for an exact resume. Unset = off. See agent-docs/training-methods/grpo/offline.md#polyak-ema."
+        },
+    )
 
     def _validate_fields(self) -> None:
         super()._validate_fields()
@@ -155,3 +163,9 @@ class OfflineGRPOConfig(
                 max_completion_length=self.max_completion_length,
             ),
         )
+        require_finite(owner, gt=0, lt=1, **present(polyak_ema_decay=self.polyak_ema_decay))
+        if self.polyak_ema_decay is not None and self.load_best_model_at_end:
+            raise ValueError(
+                f"{owner}: polyak_ema_decay swaps the EMA weights into the model at train end, which would replace the "
+                "best checkpoint load_best_model_at_end loads. Set one of them."
+            )

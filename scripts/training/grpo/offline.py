@@ -302,6 +302,10 @@ def main():
         method_name="Offline GRPO",
         extra_start_log=[f"modality: {'vlm' if is_vlm else 'text'}"],
     )
+    # Each checkpoint keeps the trained weights its optimizer state belongs to; the EMA weights the callback swapped in
+    # at train end are the export.
+    if offline_grpo_config.polyak_ema_decay is not None:
+        trainer.save_model()
 
 
 if __name__ == "__main__":

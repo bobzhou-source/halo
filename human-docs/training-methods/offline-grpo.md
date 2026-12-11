@@ -53,6 +53,8 @@ Context and pipeline parallelism take full fine-tuning only, and pipeline parall
 - `kl_beta` above 0 adds a KL anchor to the starting policy, scored once at run start for a full
   fine-tune.
 - The learning rate sits near `5e-6`: GRPO refines an already-tuned policy.
+- `polyak_ema_decay` (for example `0.99`) averages the weights over training; the run exports the
+  average, while each checkpoint keeps the trained weights for resuming.
 
 ## What to watch
 

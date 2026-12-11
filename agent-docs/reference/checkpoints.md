@@ -857,7 +857,7 @@ node's copy, holding that node's optimizer shards only (a multi-node PP run ther
 `output_dir` at each save (minus `_*` and `checkpoint-*`), `log/run.log` and a GRPO run's `completions/`
 parquet (prompts included) among it; `checkpoint` and `all_checkpoints` also upload the checkpoint
 directory, training state included; `end` pushes only from a final `save_model` or `push_to_hub` call,
-which no training script makes.
+which only the offline GRPO script makes, and only with `polyak_ema_decay` set.
 
 A resumed run that saves a step it saved before writes into that step's existing directory, so every save
 first removes, on each filesystem's save rank and before any rank writes, the directory's completion markers

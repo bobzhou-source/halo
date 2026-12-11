@@ -108,6 +108,14 @@ The default path materializes `[B, T_completion, vocab]` logits, the memory peak
 
 `moe_balancing: aux_loss` warns and does nothing (a policy-gradient loss adds no router aux term), or raises at construction with `output_router_logits` on and a positive `router_aux_loss_coef`. `bias_update` works on a family whose bias exports ([Callbacks](../callbacks.md#balancingbiascallback)). The recipes set `none`.
 
+### Polyak EMA
+
+`polyak_ema_decay` (unset = off) keeps an fp32 shadow of every trainable parameter and moves it after each optimizer step, `shadow ← decay·shadow + (1 − decay)·θ` (`PolyakEMACallback`, [Callbacks](../callbacks.md#polyakemacallback)). The policy trains on the fast weights; the export is the slow shadow.
+
+- At train end the shadow is copied into the model and the script calls `save_model()`, so the root of `output_dir` holds the EMA weights (the adapter under LoRA). Each `checkpoint-N` keeps the trained weights its optimizer state belongs to, plus every rank's shadow in `polyak_ema/`.
+- A fresh run starts the shadow from the loaded weights. A resume loads it and raises on every rank where a rank's file is missing (a checkpoint saved without the EMA, or by another world size), belongs to another step, or holds other parameters or shapes (another parallel layout).
+- `load_best_model_at_end: true` is refused: the swap would replace the best checkpoint it loads. Evaluation during training scores the fast weights, and a run an early-stop callback ends exports nothing.
+
 ### Reference model
 
 At `kl_beta > 0` the loss adds a k3 KL to a reference policy (log-ratio capped at 5 nats).
