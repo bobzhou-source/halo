@@ -1071,7 +1071,9 @@ def _evaluate(
     args: argparse.Namespace, parts: Sequence[str], data: Path
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     prompts = _load_prompts(data, parts, args.items_per_seed, args.items_per_benchmark, args.latency_prompts)
-    llm = build_llm(args.model, args.max_model_len, args.model_revision, prefix_caching=True)
+    llm = build_llm(
+        args.model, args.max_model_len, args.model_revision, prefix_caching=True, max_num_seqs=args.max_num_seqs
+    )
     tokenizer = llm.get_tokenizer()
     end_think_id = _end_think_token_id(tokenizer)
     metrics = _header(args, parts)
@@ -1161,6 +1163,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--max-tokens", type=int, default=6144)
     parser.add_argument("--max-model-len", type=int, default=12288)
     parser.add_argument("--latency-prompts", type=int, default=32)
+    parser.add_argument("--max-num-seqs", type=int, default=None, help="vLLM concurrency cap; default vLLM's own")
     parser.add_argument("--parts", default="clinical,general,latency")
     return parser.parse_args(argv)
 

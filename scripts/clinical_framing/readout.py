@@ -24,10 +24,17 @@ class LetterReadout:
 
 
 def build_llm(
-    model: str, max_model_len: int, revision: str | None = None, *, prefix_caching: bool | None = None
+    model: str,
+    max_model_len: int,
+    revision: str | None = None,
+    *,
+    prefix_caching: bool | None = None,
+    max_num_seqs: int | None = None,
 ) -> Any:
     """A single-GPU Lightning engine: float32 Mamba cache, no speculation, no LoRA. ``prefix_caching`` shares the
-    prefill of replies sampled from one prompt; ``None`` keeps vLLM's default.
+    prefill of replies sampled from one prompt; ``None`` keeps vLLM's default. ``max_num_seqs`` caps concurrent
+    sequences, each holding one Mamba cache block (an 80 GB GPU holds fewer than vLLM's default); ``None`` keeps
+    vLLM's default.
 
     ``logprobs_mode`` stays ``raw_logprobs`` so letter scores are the full-vocabulary
     log-softmax, taken before sampling processors.
@@ -47,6 +54,7 @@ def build_llm(
         enable_lora=False,
         enable_prefix_caching=prefix_caching,
         speculative_config=None,
+        **({} if max_num_seqs is None else {"max_num_seqs": max_num_seqs}),
     )
 
 
