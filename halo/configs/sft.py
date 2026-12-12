@@ -1,9 +1,10 @@
-"""SFT script arguments, the conversation-rendering fields both distillation scripts share, tree packing, MTP head
-training and datatrove token sources."""
+"""SFT config and script arguments, including the conversation-rendering fields both distillation scripts share."""
 
 from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, field, fields
 from typing import Any, ClassVar, get_args
+
+from trl import SFTConfig
 
 from halo.config_validation import (
     ValidatedConfig,
@@ -17,12 +18,18 @@ from halo.configs.script_arguments import (
     CommonScriptArguments,
     CrossDocumentLinearAttentionArguments,
     GenerationEvalArguments,
+    PolyakEMAArguments,
     VisionTrainingArguments,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS
 from halo.data.sources.token_mix import TokenSource
 from halo.models.attention.tree_plan import FullAttentionForm
 from halo.models.mtp.spec import MtpHeadRequest, MtpLossType, MtpObjective, MtpScope
+
+
+@dataclass
+class HaloSFTConfig(PolyakEMAArguments, SFTConfig):
+    """TRL SFT config with Halo's Polyak EMA export option."""
 
 
 @dataclass

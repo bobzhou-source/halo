@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """PolyakEMACallback: the swapped-in weights against a hand-computed Polyak average, the fp32 shadow of a bf16 weight,
 the checkpoint round trip and the resumes it refuses, the same on FSDP2 shards over two gloo ranks, and
-OfflineGRPOConfig's ``polyak_ema_decay`` validation."""
+the SFT and offline GRPO config gates."""
 
 import datetime
 import os
@@ -18,10 +18,14 @@ from torch.distributed.tensor import DTensor
 from transformers import TrainerControl, TrainerState
 from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
 
+from halo.callbacks.factory import build_run_callbacks
 from halo.callbacks.polyak_ema import PolyakEMACallback, polyak_ema_state_path
 from halo.configs.grpo_offline import OfflineGRPOConfig
+from halo.configs.parser import HaloArgumentParser
+from halo.configs.sft import HaloSFTConfig, SFTScriptArguments
 from halo.runtime.dtensor import to_local
 from tests.common.gloo import run_gloo_ranks
+from tests.common.parallelism import make_parallelism_config
 
 DECAY = 0.75
 STEPS = 3
@@ -245,10 +249,11 @@ def test_fsdp2_shards_average_save_and_resume_on_their_own_rank(tmp_path):
 _CPU_OK = {"output_dir": "/tmp/test_output", "bf16": False}
 
 
-@pytest.mark.parametrize("decay", [0.0, 1.0, -0.5, 1.5, float("nan")])
-def test_offline_grpo_refuses_a_decay_outside_the_open_unit_interval(decay):
+@pytest.mark.parametrize("config_cls", [HaloSFTConfig, OfflineGRPOConfig])
+@pytest.mark.parametrize("decay", [0.0, 1.0, -0.5, 1.5, float("nan"), float("inf"), True, "0.995"])
+def test_config_refuses_an_invalid_decay(config_cls, decay):
     with pytest.raises(ValueError, match="polyak_ema_decay"):
-        OfflineGRPOConfig(polyak_ema_decay=decay, **_CPU_OK)
+        config_cls(polyak_ema_decay=decay, **_CPU_OK)
 
 
 def test_offline_grpo_polyak_ema_is_off_by_default_and_takes_a_decay():
@@ -256,9 +261,35 @@ def test_offline_grpo_polyak_ema_is_off_by_default_and_takes_a_decay():
     assert OfflineGRPOConfig(polyak_ema_decay=0.99, **_CPU_OK).polyak_ema_decay == 0.99
 
 
-def test_offline_grpo_refuses_polyak_ema_beside_load_best_model_at_end():
+@pytest.mark.parametrize("config_cls", [HaloSFTConfig, OfflineGRPOConfig])
+def test_config_refuses_polyak_ema_beside_load_best_model_at_end(config_cls):
     with pytest.raises(ValueError, match="would replace the best checkpoint load_best_model_at_end loads"):
-        OfflineGRPOConfig(polyak_ema_decay=0.99, load_best_model_at_end=True, **_CPU_OK)
+        config_cls(polyak_ema_decay=0.99, load_best_model_at_end=True, **_CPU_OK)
+
+
+def test_sft_yaml_decay_sets_the_average_swapped_into_the_model(tmp_path):
+    yaml_path = tmp_path / "sft.yaml"
+    yaml_path.write_text(
+        "polyak_ema_decay: 0.995\nbf16: false\nuse_cpu: true\nreport_to: none\nenable_efficiency_metrics: false\n"
+        f"output_dir: {tmp_path / 'run'}\n"
+    )
+    parser = HaloArgumentParser((SFTScriptArguments, HaloSFTConfig))
+    args, config = parser.parse_dict(parser.load_values([str(yaml_path)]))
+    model = torch.nn.Linear(1, 1, bias=False)
+    with torch.no_grad():
+        model.weight.zero_()
+    callbacks = build_run_callbacks(
+        args, config, model, make_parallelism_config(world_size=1, gpus_per_node=1), balancing_mode="none"
+    )
+    (ema,) = [callback for callback in callbacks if isinstance(callback, PolyakEMACallback)]
+    state, control = TrainerState(), TrainerControl()
+    ema.on_train_begin(config, state, control, model=model)
+    with torch.no_grad():
+        model.weight.fill_(1.0)
+    ema.on_optimizer_step(config, state, control)
+    state.global_step = 1
+    ema.on_train_end(config, state, control, model=model)
+    torch.testing.assert_close(model.weight, torch.full_like(model.weight, 0.005))
 
 
 if __name__ == "__main__":

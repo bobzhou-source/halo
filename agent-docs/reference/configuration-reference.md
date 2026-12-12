@@ -193,7 +193,7 @@ Each trainer combines a **trainer config** (hyperparameters) with **script argum
 
 | Trainer | Config Class | Script Arguments | Source |
 |---------|-------------|-----------------|--------|
-| `DistributedSFTTrainer` | [SFTConfig](#trl-trainer-configs) (TRL) | [SFTScriptArguments](#sftscriptarguments) | `sft.py` |
+| `DistributedSFTTrainer` | [HaloSFTConfig](#sftconfig--distributedsfttrainer-trl-docs) | [SFTScriptArguments](#sftscriptarguments) | `sft.py` |
 | `SMPOTrainer` | [SMPOConfig](#smpoconfig) | [SMPOScriptArguments](#other-script-arguments) | `preference/smpo.py` |
 | `DistributedDPOTrainer` | [DPOConfig](#trl-trainer-configs) (TRL) | [DPOScriptArguments](#other-script-arguments) | `preference/dpo.py` |
 | `DistributedKTOTrainer` | [KTOConfig](#trl-trainer-configs) (TRL) | [KTOScriptArguments](#other-script-arguments) | `preference/kto.py` |
@@ -209,11 +209,19 @@ Each trainer combines a **trainer config** (hyperparameters) with **script argum
 
 All distributed trainers parse the [ParallelismConfig](#parallelismconfig) parameters, in the YAML or on the CLI. A trainer refuses, before any model loads, what it does not support: a `context_parallel_size` or `pipeline_parallel_size` above 1 where its class does not declare that axis, the `lowp_*` knobs outside SFT and teacher distillation, and `init_from_scratch` outside SFT.
 
+## Polyak EMA decay
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `polyak_ema_decay` | `float \| None` | `None` | SFT and offline GRPO only. Decay in `(0, 1)` for the exponential moving average of the trainable weights. Unset turns it off. Refused with `load_best_model_at_end`. See [Polyak EMA callback](../training-methods/callbacks.md#polyakemacallback). |
+
 ## TRL trainer configs
 
-These configs come from [TRL](https://huggingface.co/docs/trl) and are used directly. Only the commonly tuned fields are listed; all extend `TrainingArguments`.
+These configs come from [TRL](https://huggingface.co/docs/trl). Only the commonly tuned fields are listed; all extend `TrainingArguments`.
 
 ### SFTConfig — `DistributedSFTTrainer` ([TRL docs](https://huggingface.co/docs/trl/sft_trainer#trl.SFTConfig))
+
+`HaloSFTConfig` extends TRL's `SFTConfig` with [Polyak EMA decay](#polyak-ema-decay).
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -376,7 +384,8 @@ Five knobs are implemented inside the mixin's own FSDP2 wrap, so `accelerate lau
 | `policy_gradient_formulation` | `"prob_weighted" \| "reinforce"` | `"prob_weighted"` | `prob_weighted`: `L = -(π(a\|s) * advantage)`, probability-weighted REINFORCE, more conservative offline. `reinforce`: `L = -(log π(a\|s) * advantage)`, equal weight, more aggressive but less stable offline. |
 | `drop_degenerate_groups` | `bool` | `False` | Drop groups whose completions all scored **exactly** the same reward (or with < 2 completions) at tokenization: their advantages are all 0, so they spend forward compute only to dilute the loss normalizer. Near-ties are kept (the rank methods train them at full scale). Applies to the train and eval splits alike; raises if the whole dataset would be dropped. |
 | `use_chunked_grpo_logprobs` | `bool` | `False` | Vocab-chunked completion log-probs instead of full `[B, T, vocab]` logits: the shared `ChunkedLogprobsArguments` switch; covers the policy and the `kl_beta > 0` reference forward. CP always takes the chunked path, as do DeepSeek-V4 and the towers that scale queries by position, Mistral 4 and Ministral 3 among them ([Row positions](../training-methods/grpo/offline.md#row-positions)). See [Offline GRPO](../training-methods/grpo/offline.md#memory-chunked-log-probs). LoRA on `lm_head`: [Chunked log-probs](../training-methods/async-grpo/performance.md#chunked-log-probs). Off, construction refuses a full-logits plane the device's free memory cannot hold; the check is skipped with `max_completion_length` unset ([the logits plane](../training-methods/async-grpo/performance.md#the-logits-plane)). Refused under PP, whose pipeline drives its own stages. |
-| `polyak_ema_decay` | `float \| None` | `None` | Decay of a Polyak EMA of the trainable weights, in `(0, 1)`, updated after every optimizer step. The run exports the EMA weights to `output_dir`; each `checkpoint-N` keeps the trained weights plus the EMA state for an exact resume. `null` = off; refused with `load_best_model_at_end`. See [Offline GRPO](../training-methods/grpo/offline.md#polyak-ema). |
+
+See also [Polyak EMA decay](#polyak-ema-decay).
 
 ## SMPOConfig
 
@@ -723,7 +732,7 @@ These extend `CommonScriptArguments` with minimal additions:
 |-------|--------|-------------|
 | `SMPOScriptArguments` | `halo/configs/preference.py` | `generate_eval_examples` (`True`), `num_eval_examples` (`50`), and the [vision fields](#sftscriptarguments) `freeze_vision_tower`, `min_pixels`, `max_pixels`, as on DPO, KTO and reward below |
 | `DPOScriptArguments` | `halo/configs/preference.py` | `use_chunked_dpo_logprobs` (`bool`, `False`) — [bounded head scoring](../training-methods/preference/dpo.md#bounded-head-scoring); `generate_eval_examples` (`True`), `num_eval_examples` (`50`), `generation_max_prompt_length` (`512`) — bounds the eval-time generation dataset only, refused off its default with `generate_eval_examples` off; DPO has no training-side prompt cap — and `images_field` (`None`) — VLM only: image column renamed to the `images` spelling TRL's vision probe reads, ahead of the dispatch |
-| `OfflineGRPOScriptArguments` | `halo/configs/grpo_offline.py` | `generate_eval_examples` (`True`), `num_eval_examples` (`50`), `images_field` (`None`) — VLM only: image column renamed to `images`, whose entries fill the prompt's image parts, declaring an image run on a multimodal checkpoint — and the [vision fields](#sftscriptarguments) `freeze_vision_tower`, `min_pixels`, `max_pixels` ([Images](../training-methods/grpo/offline.md#images)) |
+| `OfflineGRPOScriptArguments` | `halo/configs/grpo_offline.py` | `init_adapter` (`str \| None`, `None`), a local PEFT directory for a [LoRA warm start](../training-methods/grpo/offline.md#lora-warm-start); `generate_eval_examples` (`True`), `num_eval_examples` (`50`), `images_field` (`None`) — VLM only: image column renamed to `images`, whose entries fill the prompt's image parts, declaring an image run on a multimodal checkpoint — and the [vision fields](#sftscriptarguments) `freeze_vision_tower`, `min_pixels`, `max_pixels` ([Images](../training-methods/grpo/offline.md#images)) |
 | `KTOScriptArguments` | `halo/configs/preference.py` | `completion_field` (`"completion"`), `label_field` (`"label"`) — KTO takes *unpaired* `{prompt, completion, label}` rows, or text `chosen`/`rejected` pairs that the trainer unpairs — and `images_field` (`None`) — VLM only: renamed to TRL's `images` spelling; the vision path refuses `precompute_ref_log_probs` and paired columns |
 | `RewardScriptArguments` | `halo/configs/reward.py` | `images_field` (`None`) — VLM only: image column, renamed to `images` and merged into the shared prompt conversation; declares the run VLM on a score-headed multimodal checkpoint ([reward VLMs](../training-methods/reward-modeling.md#vision-language)) |
 | `ClassificationScriptArguments` | `halo/configs/classification.py` | `text_field` (`None`) — raw-text column wrapped as one user turn when the dataset has no `prompt` conversation (e.g. text/label sets like imdb) |

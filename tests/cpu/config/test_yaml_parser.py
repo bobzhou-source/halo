@@ -19,7 +19,7 @@ from halo.configs.parser import _TOOLKIT_DEFAULTS, HaloArgumentParser, expand_st
 from halo.configs.preference import DPOScriptArguments, SMPOConfig
 from halo.configs.reward import RewardScriptArguments
 from halo.configs.script_arguments import ModelArguments
-from halo.configs.sft import SFTScriptArguments
+from halo.configs.sft import HaloSFTConfig, SFTScriptArguments
 from halo.entrypoints.script import parse_script_args
 
 
@@ -342,7 +342,7 @@ def test_dashed_cli_flag_counts_as_explicit():
 @pytest.mark.parametrize(
     "script_args_cls, trl_config_cls",
     [
-        (SFTScriptArguments, SFTConfig),
+        (SFTScriptArguments, HaloSFTConfig),
         (SelfDistillScriptArguments, SFTConfig),
         (DPOScriptArguments, DPOConfig),
         (RewardScriptArguments, RewardConfig),

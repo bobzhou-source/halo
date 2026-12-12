@@ -3,13 +3,14 @@ from typing import ClassVar, Literal
 
 from transformers import TrainingArguments
 
-from halo.config_validation import ValidatedConfig, present, require_finite, require_int
+from halo.config_validation import present, require_finite, require_int, require_text
 from halo.configs.grpo import ChunkedLogprobsArguments
 from halo.configs.script_arguments import (
     CommonScriptArguments,
     DatasetNumProcArguments,
     GenerationEvalArguments,
     ModelInitKwargsArguments,
+    PolyakEMAArguments,
     VisionTrainingArguments,
 )
 
@@ -20,6 +21,10 @@ class OfflineGRPOScriptArguments(VisionTrainingArguments, GenerationEvalArgument
     # Not a key: the prompt column is where the VLM run dispatch looks for image parts, and it is always ``prompt``.
     conversation_field: ClassVar[str] = "prompt"
 
+    init_adapter: str | None = field(
+        default=None,
+        metadata={"help": "Local PEFT LoRA adapter to train on its original base in a fresh single-GPU run."},
+    )
     images_field: str | None = field(
         default=None,
         metadata={
@@ -29,10 +34,14 @@ class OfflineGRPOScriptArguments(VisionTrainingArguments, GenerationEvalArgument
         },
     )
 
+    def _validate_fields(self) -> None:
+        super()._validate_fields()
+        require_text(type(self).__name__, **present(init_adapter=self.init_adapter))
+
 
 @dataclass
 class OfflineGRPOConfig(
-    ChunkedLogprobsArguments, DatasetNumProcArguments, ModelInitKwargsArguments, ValidatedConfig, TrainingArguments
+    ChunkedLogprobsArguments, DatasetNumProcArguments, ModelInitKwargsArguments, PolyakEMAArguments, TrainingArguments
 ):
     RETIRED_CHOICES: ClassVar[dict[str, dict[str, str]]] = {
         "loss_type": {
@@ -115,14 +124,6 @@ class OfflineGRPOConfig(
             "or 'reinforce' (L = -log π·A, unscaled, more aggressive and less stable offline)."
         },
     )
-    polyak_ema_decay: float | None = field(
-        default=None,
-        metadata={
-            "help": "Decay of a Polyak EMA of the trainable weights, in (0, 1), updated after every optimizer step; "
-            "the run exports the EMA weights at its end, while each checkpoint keeps the trained weights and the "
-            "EMA state for an exact resume. Unset = off. See agent-docs/training-methods/grpo/offline.md#polyak-ema."
-        },
-    )
 
     def _validate_fields(self) -> None:
         super()._validate_fields()
@@ -164,9 +165,3 @@ class OfflineGRPOConfig(
                 max_completion_length=self.max_completion_length,
             ),
         )
-        require_finite(owner, gt=0, lt=1, **present(polyak_ema_decay=self.polyak_ema_decay))
-        if self.polyak_ema_decay is not None and self.load_best_model_at_end:
-            raise ValueError(
-                f"{owner}: polyak_ema_decay swaps the EMA weights into the model at train end, which would replace the "
-                "best checkpoint load_best_model_at_end loads. Set one of them."
-            )

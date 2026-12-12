@@ -3,15 +3,13 @@
 
 import logging
 
-from trl import SFTConfig
-
 from halo.callbacks.generate_examples import GenerateExamplesCallback
 from halo.callbacks.mtp import MtpAcceptanceGate
 from halo.callbacks.token_mix_checkpoint import TokenMixCheckpointCallback
 from halo.config_validation import reject_non_default_args
 from halo.configs.parallelism_arguments import ParallelismArguments
 from halo.configs.script_arguments import ModelArguments
-from halo.configs.sft import TREE_PACKING_FIELDS, SFTScriptArguments
+from halo.configs.sft import TREE_PACKING_FIELDS, HaloSFTConfig, SFTScriptArguments
 from halo.data.collators.collator_rules import (
     evaluation_batch_size,
     has_dense_kernel_row_refusal,
@@ -293,7 +291,7 @@ def _prepare_vlm_data(
 
 def main():
     args, sft_config, model_config, dist_args = parse_script_args(
-        SFTScriptArguments, SFTConfig, ModelArguments, ParallelismArguments
+        SFTScriptArguments, HaloSFTConfig, ModelArguments, ParallelismArguments
     )
 
     reject_unsupported_sft_data_options(sft_config, dist_args)
@@ -535,6 +533,8 @@ def main():
         **distributed_trainer_kwargs(args, parallelism_config, dataset_presharded=dataset_presharded),
     )
     run_trainer(trainer, context, method_name="SFT", extra_start_log=[f"modality: {'vlm' if is_vlm else 'text'}"])
+    if sft_config.polyak_ema_decay is not None:
+        trainer.save_model()
 
 
 if __name__ == "__main__":

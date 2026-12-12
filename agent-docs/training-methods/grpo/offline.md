@@ -66,6 +66,24 @@ Per token the default `policy_gradient_formulation: prob_weighted` trains `-(π�
 - The shipped recipes run `learning_rate: 5.0e-06`, the top of the SFT full-FT band; a wider batch helps ([sizing](../sft.md#learning-rate-and-global-batch-size)).
 - Both length knobs truncate, except that an image run drops a group whose prompt is over `max_prompt_length` ([Images](#images)). The tokenizer's window is pinned only when both are bounded. A completion cut at its cap gets no EOS, so it is never taught to stop there.
 
+### LoRA warm start
+
+Set `init_adapter` to a local PEFT LoRA adapter directory and keep `model_name_or_path` and `model_revision` on the
+adapter's original base. For a Hub base, the adapter must record the original commit. Set `use_peft: true` and match
+`lora_r`, `lora_alpha`, `use_rslora` and `use_dora` to the saved adapter. Omit `lora_target_modules` to use the saved
+targets, or set it to match them. The run's `lora_dropout` and `disable_dropout` control training.
+
+Halo trains that adapter in place and leaves the base frozen. With `kl_beta > 0`, the reference is the original base
+with the adapter disabled. `init_adapter` requires one GPU, text rows and an unquantized base. It refuses native
+expert LoRA, per-layer rank or alpha overrides, adapters with saved base weights or router biases, and options that
+change the base seen by the reference. On GPT-OSS, match the adapter's attention-sink policy.
+
+A warm start creates a new optimizer, scheduler and step counter. Use a new `output_dir` and leave
+`resume_from_checkpoint` unset (`--resume_from_checkpoint=null` clears it from the command line). To resume a
+training checkpoint from this run, unset `init_adapter` and configure LoRA with the same targets and scaling.
+The final adapter goes in `output_dir`; if [Polyak EMA](#polyak-ema) is enabled, it holds the averaged adapter.
+Use that directory with the [adapter merge tools](../../optimization/peft.md#merging-adapters).
+
 ### Advantages
 
 Rewards map to advantages per group at preprocessing, then clip to `[-10, 10]`.
@@ -111,11 +129,7 @@ The default path materializes `[B, T_completion, vocab]` logits, the memory peak
 
 ### Polyak EMA
 
-`polyak_ema_decay` (unset = off) keeps an fp32 shadow of every trainable parameter and moves it after each optimizer step, `shadow ← decay·shadow + (1 − decay)·θ` (`PolyakEMACallback`, [Callbacks](../callbacks.md#polyakemacallback)). The policy trains on the fast weights; the export is the slow shadow.
-
-- At train end the shadow is copied into the model and the script calls `save_model()`, so the root of `output_dir` holds the EMA weights (the adapter under LoRA). Each `checkpoint-N` keeps the trained weights its optimizer state belongs to, plus every rank's shadow in `polyak_ema/`.
-- A fresh run starts the shadow from the loaded weights. A resume loads it and raises on every rank where a rank's file is missing (a checkpoint saved without the EMA, or by another world size), belongs to another step, or holds other parameters or shapes (another parallel layout).
-- `load_best_model_at_end: true` is refused: the swap would replace the best checkpoint it loads. Evaluation during training scores the fast weights, and a run an early-stop callback ends exports nothing.
+Set [Polyak EMA decay](../../reference/configuration-reference.md#polyak-ema-decay) to export the averaged policy. See [Polyak EMA callback](../callbacks.md#polyakemacallback) for how the average is updated and saved.
 
 ### Reference model
 
