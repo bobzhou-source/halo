@@ -54,6 +54,32 @@ On the four held-out test sets the submitted model scores 0.947 on PubMedQA (bas
 (0.935), 0.789 on HealthContradict (0.771) and 0.783 on NLI4CT (0.698). Per-framing numbers are in
 `competition/submission.yaml` and the full metrics in `competition/results/`.
 
+## Thinking-on verifier ladder (Wave 3)
+
+A second line of work scores the model with thinking on, as a verifier that must quote the context word for
+word, state the clinical truth, bind it to an option by definition, then give a confidence and a letter. Same
+stress items, 7 framings, mean over 3 seeds (100 items per seed); GSM8K and IFEval are the general checks.
+
+| Model | mean of 7 | worst | fabricated quotes | doom loops | stated-confidence ECE | BSRA | latency | GSM8K | IFEval |
+|---|---|---|---|---|---|---|---|---|---|
+| base | 0.636 | 0.477 | 0.085 | 0.071 | 0.202 | 0.781 | 10.87 s | 0.920 | 0.822 |
+| 2A (verifier SFT) | 0.654 | n/a | 0.103 | n/a | 0.209 | 0.787 | n/a | n/a | n/a |
+| 2B EMA (GRPO) | 0.783 | 0.687 | 0.258 | 0.004 | 0.149 | 0.830 | 3.91 s | 0.948 | 0.882 |
+| W3 Stage 1 (verified SFT + replay, EMA) | 0.741 | 0.633 | 0.043 | 0 | 0.109 | 0.876 | 1.24 s | 0.796 | 0.847 |
+| W3 Stage 2 (Dr. GRPO on Stage 1, EMA) | 0.744 | 0.650 | 0.043 | 0 | 0.107 | 0.877 | 1.00 s | 0.808 | 0.845 |
+
+Wave 3 trains on 4,454 programmatically verified rows (every quote an exact, whitespace-normalized span of the
+context, at least 40 characters; train splits only; HealthContradict excluded for lack of a clean split; the
+evaluation's `definition_swapped` names held out) plus 900 self-distilled replay rows from GSM8K-train and
+Tulu-3 persona prompts. LoRA r16/alpha32 on attention and Mamba `in_proj`, debiased Polyak EMA 0.995. Stage 2 is
+one Dr. GRPO pass over 1,200 prompts x 8 samples with an exact-quote, Brier and selective-revision reward.
+
+Wave 3 cuts fabricated quotes six-fold and latency four-fold against 2B but trails it on the 7-framing mean, and
+misses its own targets (fabricated < 2%, ECE < 0.08, mean ≥ 0.82). A first Stage 2 run at lr 1e-5 with a bonus
+for `Evidence: none` on undecidable items collapsed to abstaining (mean 0.569). Adapter, data and evals:
+private `bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3`; code `scripts/clinical_framing/verified_sft.py`,
+`verifier_lora.py`, `verifier_grpo.py`. Trained and evaluated on one Colab RTX PRO 6000 (96 GB).
+
 ## How to reproduce
 
 ```bash
