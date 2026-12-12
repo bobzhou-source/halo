@@ -41,6 +41,7 @@ def sample(args: argparse.Namespace) -> dict[str, Any]:
         gpu_memory_utilization=args.gpu_memory_utilization,
         loras={args.lora_name: adapter} if adapter else None,
         tensor_parallel_size=args.tensor_parallel_size,
+        max_num_batched_tokens=args.max_num_batched_tokens,
     )
     sampling = agent.Sampling(
         temperature=args.temperature,
@@ -123,6 +124,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--served-model-name", default=generate.MODEL_ID)
     parser.add_argument("--lora-name", default=generate.LORA_NAME)
     parser.add_argument("--tensor-parallel-size", type=int, default=1)
+    parser.add_argument("--max-num-batched-tokens", type=int, default=0)
     parser.add_argument("--reasoning-effort", default=prompts.REASONING_EFFORT)
     parser.add_argument("--max-generation-seconds", type=float, default=3000)
     parser.add_argument("--boot-timeout", type=float, default=1800)

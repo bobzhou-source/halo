@@ -195,9 +195,11 @@ def build_serve_command(
     gpu_memory_utilization: float,
     loras: Mapping[str, str] | None = None,
     tensor_parallel_size: int = 1,
+    max_num_batched_tokens: int = 0,
 ) -> list[str]:
     """``vllm serve`` argv, serving each ``loras`` adapter path under its name. The reasoning parser is what splits
-    ``reasoning_content`` from ``content``."""
+    ``reasoning_content`` from ``content``. ``max_num_batched_tokens`` above 0 replaces vLLM's per-step token budget,
+    which otherwise caps how fast long tool histories prefill beside running decodes."""
     command = [
         "vllm",
         "serve",
@@ -231,6 +233,8 @@ def build_serve_command(
     ]
     if tensor_parallel_size > 1:
         command.extend(["--tensor-parallel-size", str(tensor_parallel_size)])
+    if max_num_batched_tokens:
+        command.extend(["--max-num-batched-tokens", str(max_num_batched_tokens)])
     if loras:
         command.extend(["--enable-lora", "--max-lora-rank", "64", "--max-loras", str(len(loras)), "--lora-modules"])
         command.extend(f"{name}={path}" for name, path in loras.items())

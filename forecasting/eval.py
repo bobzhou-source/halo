@@ -351,6 +351,7 @@ def _sample_vllm(
         gpu_memory_utilization=args.gpu_memory_utilization,
         loras=loras,
         tensor_parallel_size=args.tensor_parallel_size,
+        max_num_batched_tokens=args.max_num_batched_tokens,
     )
     log_path = args.out / "vllm.log"
     with generate.VllmServer(command, port=args.port, log_path=log_path, boot_timeout=args.boot_timeout) as server:
@@ -598,6 +599,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-num-seqs", type=int, default=128)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
     parser.add_argument("--tensor-parallel-size", type=int, default=1)
+    parser.add_argument("--max-num-batched-tokens", type=int, default=0)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--boot-timeout", type=float, default=1800)
     parser.add_argument("--request-timeout", type=float, default=900)
