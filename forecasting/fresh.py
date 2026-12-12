@@ -27,9 +27,9 @@ from forecasting.data import (
     DATA_ROOT,
     NEAR_DUPLICATE_THRESHOLD,
     SPLITS_DIR,
-    _shingles,
     jaccard,
     normalize_text,
+    shingles,
     write_jsonl,
 )
 
@@ -246,7 +246,7 @@ def collapse_near_duplicates(rows: list[dict[str, Any]], threshold: float) -> li
     kept_grams: list[frozenset[int]] = []
     ordered = sorted(rows, key=lambda row: (row["unique_bettors"], row["volume"], row["id"]), reverse=True)
     for row in ordered:
-        grams = _shingles(normalize_text(row["question"]))
+        grams = shingles(normalize_text(row["question"]))
         if any(jaccard(grams, previous) >= threshold for previous in kept_grams):
             continue
         kept.append(row)
@@ -260,9 +260,10 @@ def choose_ids(ids: list[str], max_items: int, seed: int) -> list[str]:
     return ranked[:max_items]
 
 
-def _conflicts(question: str, protected: list[dict[str, Any]], threshold: float) -> bool:
+def conflicts(question: str, protected: list[dict[str, Any]], threshold: float) -> bool:
+    """True when `question` exactly or nearly duplicates a protected question."""
     norm = normalize_text(question)
-    grams = _shingles(norm)
+    grams = shingles(norm)
     return any(other["norm"] == norm or jaccard(grams, other["shingles"]) >= threshold for other in protected)
 
 
@@ -292,11 +293,11 @@ def select_markets(
     rows = [_candidate(market) for market in passing]
     collapsed = collapse_near_duplicates(rows, NEAR_DUPLICATE_THRESHOLD)
     protected = [
-        {"norm": normalize_text(question), "shingles": _shingles(normalize_text(question))}
+        {"norm": normalize_text(question), "shingles": shingles(normalize_text(question))}
         for question in protected_questions
         if question.strip()
     ]
-    disjoint = [row for row in collapsed if not _conflicts(row["question"], protected, NEAR_DUPLICATE_THRESHOLD)]
+    disjoint = [row for row in collapsed if not conflicts(row["question"], protected, NEAR_DUPLICATE_THRESHOLD)]
     picked_ids = set(choose_ids([row["id"] for row in disjoint], max_items, seed))
     selected = [row for row in disjoint if row["id"] in picked_ids]
     info = {
@@ -329,7 +330,8 @@ def _candidate(market: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _criteria_as_of(description: str, due: date) -> str:
+def criteria_as_of(description: str, due: date) -> str:
+    """Criteria text as it stood on the due date, without later creator updates."""
     # Manifold appends dated creator updates to the description even after resolution.
     stop = len(description)
     for match in _REVISION_DATE.finditer(description):
@@ -348,7 +350,7 @@ def _criteria_as_of(description: str, due: date) -> str:
 
 def to_row(candidate: dict[str, Any], description: str) -> dict[str, Any]:
     """Forecasting row for one selected market. Evidence starts empty."""
-    criteria = _criteria_as_of(description, date.fromisoformat(candidate["forecast_due_date"]))
+    criteria = criteria_as_of(description, date.fromisoformat(candidate["forecast_due_date"]))
     if len(criteria) > 1500:
         criteria = criteria[:1500].rsplit(" ", 1)[0]
     return {
@@ -366,14 +368,25 @@ def to_row(candidate: dict[str, Any], description: str) -> dict[str, Any]:
     }
 
 
-def _cache_name(params: dict[str, Any]) -> Path:
+def cache_name(params: dict[str, Any]) -> Path:
+    """Stable cache path for one Manifold search parameter set."""
     digest = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:24]
     return CACHE_DIR / f"search-{digest}.json"
 
 
-def _get_json(session: requests.Session, url: str, params: dict[str, Any] | None, cache: Path | None) -> Any:
+def get_json(
+    session: requests.Session,
+    url: str,
+    params: dict[str, Any] | None,
+    cache: Path | None,
+    *,
+    offline: bool = False,
+) -> Any:
+    """GET JSON, reading and writing `cache` when a path is given."""
     if cache is not None and cache.is_file():
         return json.loads(cache.read_text(encoding="utf-8"))
+    if offline:
+        raise RuntimeError(f"offline cache miss for {cache}")
     delay = 1.0
     last = "no response"
     for _attempt in range(5):
@@ -402,7 +415,12 @@ def _get_json(session: requests.Session, url: str, params: dict[str, Any] | None
     raise RuntimeError(f"Manifold request failed ({last})")
 
 
-def fetch_markets(session: requests.Session | None = None, created_floor: date | None = None) -> list[dict[str, Any]]:
+def fetch_markets(
+    session: requests.Session | None = None,
+    created_floor: date | None = None,
+    *,
+    offline: bool = False,
+) -> list[dict[str, Any]]:
     """Resolved binary markets from a resolve-date sweep, fixed terms, and a creation walk.
 
     Responses are cached under raw/manifold, so a rerun replays the same pages.
@@ -420,16 +438,16 @@ def fetch_markets(session: requests.Session | None = None, created_floor: date |
     base = {"filter": "resolved", "contractType": "BINARY", "token": "ALL", "limit": 1000}
     for offset in (0, 1000):
         params = {**base, "sort": "resolve-date", "offset": offset}
-        absorb(_get_json(session, SEARCH_URL, params, _cache_name(params)))
+        absorb(get_json(session, SEARCH_URL, params, cache_name(params), offline=offline))
     for term in TERMS:
         params = {**base, "sort": "resolve-date", "offset": 0, "term": term}
-        absorb(_get_json(session, SEARCH_URL, params, _cache_name(params)))
+        absorb(get_json(session, SEARCH_URL, params, cache_name(params), offline=offline))
     before: int | None = None
     for _page in range(40):
         params = {**base, "sort": "newest"}
         if before is not None:
             params["beforeTime"] = before
-        rows = _get_json(session, SEARCH_URL, params, _cache_name(params))
+        rows = get_json(session, SEARCH_URL, params, cache_name(params), offline=offline)
         absorb(rows)
         if not isinstance(rows, list) or not rows:
             break
@@ -450,9 +468,9 @@ def fetch_markets(session: requests.Session | None = None, created_floor: date |
     return list(found.values())
 
 
-def _description(session: requests.Session, market_id: str) -> str:
+def _description(session: requests.Session, market_id: str, *, offline: bool = False) -> str:
     cache = CACHE_DIR / f"market-{market_id}.json"
-    payload = _get_json(session, f"{MARKET_URL}/{market_id}", None, cache)
+    payload = get_json(session, f"{MARKET_URL}/{market_id}", None, cache, offline=offline)
     if not isinstance(payload, dict):
         return ""
     text = payload.get("textDescription")
@@ -469,10 +487,12 @@ def generate(
     protected_questions: list[str] | None = None,
     markets: list[dict[str, Any]] | None = None,
     session: requests.Session | None = None,
+    *,
+    offline: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Build fresh rows. Pass `markets` to skip the network; descriptions are fetched unless provided."""
     session = session or requests.Session()
-    raw = markets if markets is not None else fetch_markets(session, created_floor=start)
+    raw = markets if markets is not None else fetch_markets(session, created_floor=start, offline=offline)
     selected, info = select_markets(
         raw,
         start,
@@ -485,7 +505,7 @@ def generate(
     for candidate in selected:
         description = candidate.get("description") or ""
         if markets is None and not description:
-            description = _description(session, candidate["id"])
+            description = _description(session, candidate["id"], offline=offline)
         rows.append(to_row(candidate, description))
     rows.sort(key=lambda row: (row["forecast_due_date"], row["id"]))
     info["forecast_due_rule"] = (

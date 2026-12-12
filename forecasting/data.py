@@ -93,7 +93,8 @@ def _mask_dates(normalized: str) -> str:
     return " ".join(_DATE.sub(" date ", normalized).split())
 
 
-def _shingles(normalized: str) -> frozenset[int]:
+def shingles(normalized: str) -> frozenset[int]:
+    """Character 5-gram hashes of already-normalized text."""
     if not normalized:
         return frozenset()
     if len(normalized) <= SHINGLE_WIDTH:
@@ -120,7 +121,7 @@ def jaccard(left: frozenset[int], right: frozenset[int]) -> float:
 
 def jaccard_text(left: str, right: str) -> float:
     """Character 5-gram Jaccard of two raw questions."""
-    return jaccard(_shingles(normalize_text(left)), _shingles(normalize_text(right)))
+    return jaccard(shingles(normalize_text(left)), shingles(normalize_text(right)))
 
 
 def _prefix_length(size: int, threshold: float) -> int:
@@ -284,8 +285,8 @@ def find_contamination(
                 "split": row["split"],
                 "question": row["question"],
                 "norm": norm,
-                "shingles": _shingles(norm),
-                "masked_shingles": _shingles(masked) if masked != norm else None,
+                "shingles": shingles(norm),
+                "masked_shingles": shingles(masked) if masked != norm else None,
                 "numbers": _NUMBER.findall(masked),
             }
         )
