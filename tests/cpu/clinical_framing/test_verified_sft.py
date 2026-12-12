@@ -1,0 +1,66 @@
+import pytest
+
+from scripts.clinical_framing.framing import Example, render
+from scripts.clinical_framing.reasoning import parse_reply
+from scripts.clinical_framing.verified_sft import build_reply, resolve_confidence, resolve_renders, verify_trace
+
+pytestmark = pytest.mark.cpu
+
+CONTEXT = "Patients were randomized. Mortality was significantly lower in the treated group (p<0.01). End."
+
+
+def _example(cond: str = "C", gold: str = "YES") -> Example:
+    return Example(
+        uid=f"pqa_artificial:pqa_artificial:1:{cond}",
+        dataset="pqa_artificial",
+        split="train",
+        item_id="1",
+        cond=cond,
+        question="Does treatment lower mortality?",
+        context=CONTEXT,
+        label_space=("YES", "NO", "ABSTAIN"),
+        gold=gold,
+        eligible=True,
+        cluster_id="pubid:1",
+        meta={"pubid": 1},
+    )
+
+
+def test_verify_trace_rejects_paraphrase_and_wrong_truth():
+    example = _example()
+    good = {"quote": "Mortality was significantly lower in the treated group", "reasoning": "r.", "truth": "SUPPORTED"}
+    assert verify_trace(example, good) is None
+    assert verify_trace(example, {**good, "quote": "Mortality was much lower in the treated group"}) is not None
+    assert verify_trace(example, {**good, "truth": "CONTRADICTED"}) is not None
+    abstain = _example("C_ablated", "ABSTAIN")
+    assert verify_trace(abstain, {"quote": None, "reasoning": "r.", "truth": "INSUFFICIENT"}) is None
+    assert verify_trace(abstain, {**good, "truth": "INSUFFICIENT"}) is not None
+
+
+@pytest.mark.parametrize("framing", ["canonical", "order_swapped", "neutral_01", "disjoint_polar_random"])
+def test_reply_binds_gold_letter_and_parses(framing):
+    example = _example(gold="YES")
+    rendered = render(example, framing, 0)
+    trace = {
+        "quote": "Mortality was significantly lower in the treated group",
+        "reasoning": "r.",
+        "truth": "SUPPORTED",
+    }
+    reply = parse_reply(build_reply(rendered, example, trace, 0.85).removeprefix("<think>\n"))
+    assert reply.letter == rendered.letters[rendered.gold_index]
+    assert reply.confidence == pytest.approx(0.85)
+    assert reply.evidence == trace["quote"]
+
+
+def test_preserve_renders_keep_gold_definition():
+    for item in range(40):
+        example = _example()
+        example = Example(**{**example.__dict__, "uid": f"pqa_artificial:pqa_artificial:{item}:C"})
+        for rendered in resolve_renders(example):
+            trace = {"quote": "Mortality was significantly lower", "reasoning": "r.", "truth": "SUPPORTED"}
+            build_reply(rendered, example, trace, 0.5)
+
+
+def test_confidence_shrinks_and_clips():
+    assert resolve_confidence(5, 5) == 0.85
+    assert resolve_confidence(0, 5) == 0.3
