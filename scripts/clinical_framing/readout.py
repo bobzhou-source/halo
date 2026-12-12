@@ -30,11 +30,12 @@ def build_llm(
     *,
     prefix_caching: bool | None = None,
     max_num_seqs: int | None = None,
+    moe_backend: str | None = None,
 ) -> Any:
     """A single-GPU Lightning engine: float32 Mamba cache, no speculation, no LoRA. ``prefix_caching`` shares the
     prefill of replies sampled from one prompt; ``None`` keeps vLLM's default. ``max_num_seqs`` caps concurrent
     sequences, each holding one Mamba cache block (an 80 GB GPU holds fewer than vLLM's default); ``None`` keeps
-    vLLM's default.
+    vLLM's default. ``moe_backend`` picks vLLM's MoE kernel (``triton`` where FlashInfer's JIT cannot build).
 
     ``logprobs_mode`` stays ``raw_logprobs`` so letter scores are the full-vocabulary
     log-softmax, taken before sampling processors.
@@ -55,6 +56,7 @@ def build_llm(
         enable_prefix_caching=prefix_caching,
         speculative_config=None,
         **({} if max_num_seqs is None else {"max_num_seqs": max_num_seqs}),
+        **({} if moe_backend is None else {"moe_backend": moe_backend}),
     )
 
 

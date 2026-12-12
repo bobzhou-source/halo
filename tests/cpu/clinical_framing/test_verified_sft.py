@@ -1,8 +1,15 @@
 import pytest
 
 from scripts.clinical_framing.framing import Example, render
-from scripts.clinical_framing.reasoning import parse_reply
-from scripts.clinical_framing.verified_sft import build_reply, resolve_confidence, resolve_renders, verify_trace
+from scripts.clinical_framing.reasoning import MIN_QUOTE_CHARS, is_grounded, parse_reply
+from scripts.clinical_framing.verified_sft import (
+    TRAIN_QUOTE_MIN_CHARS,
+    build_reply,
+    resolve_confidence,
+    resolve_renders,
+    verify_trace,
+    widen_quote,
+)
 
 pytestmark = pytest.mark.cpu
 
@@ -64,3 +71,12 @@ def test_preserve_renders_keep_gold_definition():
 def test_confidence_shrinks_and_clips():
     assert resolve_confidence(5, 5) == 0.85
     assert resolve_confidence(0, 5) == 0.3
+
+
+def test_short_table_quote_widens_to_grounded_neighbouring_lines():
+    context = "Adverse Events 1:\n  Total: 1/9 (11.11%)\n  Pericarditis 1/9 (11.11%)\nAdverse Events 2:\n"
+    widened = widen_quote("Total: 1/9 (11.11%)", context)
+    assert len(widened) >= TRAIN_QUOTE_MIN_CHARS > MIN_QUOTE_CHARS
+    assert "Total: 1/9 (11.11%)" in widened and "\n" not in widened
+    assert is_grounded(widened, context)
+    assert widen_quote(context.strip()[:45], context) == context.strip()[:45]

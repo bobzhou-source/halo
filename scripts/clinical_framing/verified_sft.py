@@ -63,8 +63,11 @@ GOLD_TRUTH = {
 }
 # Items per source, before drafting losses: PubMedQA items count twice (C and C_ablated).
 POOL_SIZES = {"pqa_artificial": 900, "nli4ct_p": 750, "medhallu_hard": 750}
+# Training quotes are widened to at least this many characters: rows quoting table cells just above
+# MIN_QUOTE_CHARS taught replies to quote cells just below it.
+TRAIN_QUOTE_MIN_CHARS = 40
 # Share of traces that also render under a second framing (a preserve pair).
-PRESERVE_SHARE = 0.25
+PRESERVE_SHARE = 0.4
 PRESERVE_SEED = 2
 BLIND_SAMPLES = 5
 CONFIDENCE_FLOOR = 0.3
@@ -305,6 +308,32 @@ def verify_trace(example: Example, trace: dict[str, Any]) -> str | None:
     return None
 
 
+def widen_quote(quote: str, context: str) -> str:
+    """``quote`` grown to whole lines of ``context`` until it reaches :data:`TRAIN_QUOTE_MIN_CHARS`, alternately
+    adding the line before and after; whitespace runs collapse to one space, so the result is grounded under the
+    evaluation's whitespace-insensitive rule. A quote already long enough is returned unchanged."""
+    if len(quote) >= TRAIN_QUOTE_MIN_CHARS:
+        return quote
+    start = context.index(quote)
+    end = start + len(quote)
+    lines = context.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    first = next(i for i in range(len(lines)) if offsets[i + 1] > start)
+    last = next(i for i in range(first, len(lines)) if offsets[i + 1] >= end)
+    grow_before = True
+    while True:
+        span = " ".join("".join(lines[first : last + 1]).split())
+        if len(span) >= TRAIN_QUOTE_MIN_CHARS or (first == 0 and last == len(lines) - 1):
+            return span
+        if (grow_before and first > 0) or last == len(lines) - 1:
+            first -= 1
+        else:
+            last += 1
+        grow_before = not grow_before
+
+
 def resolve_confidence(correct: int, samples: int) -> float:
     """Stated confidence from blind agreement: the Laplace estimate of ``correct / samples``, clipped to
     [:data:`CONFIDENCE_FLOOR`, :data:`CONFIDENCE_CEIL`] and rounded to 0.05."""
@@ -377,7 +406,7 @@ def build_reply(rendered: RenderedPrompt, example: Example, trace: dict[str, Any
     truth = truth_of(example)
     letter = _binding_letter(rendered, example, truth)
     index = rendered.letters.index(letter)
-    quote = trace["quote"].strip() if truth != "INSUFFICIENT" else INSUFFICIENT_QUOTE
+    quote = widen_quote(trace["quote"].strip(), example.context) if truth != "INSUFFICIENT" else INSUFFICIENT_QUOTE
     shown_quote = f'"{quote}"' if truth != "INSUFFICIENT" else quote
     think = (
         f"Quote: {shown_quote}\n"
@@ -431,8 +460,10 @@ def assemble(out: Path) -> dict[str, Any]:
         confidence = resolve_confidence(record["blind_correct"], len(record["votes"]))
         for rendered in resolve_renders(example):
             reply = build_reply(rendered, example, record["trace"], confidence)
-            if truth_of(example) != "INSUFFICIENT" and record["trace"]["quote"].strip() not in rendered.user_text:
-                raise AssertionError(f"quote of {example.uid} is not in its rendered prompt")
+            if truth_of(example) != "INSUFFICIENT":
+                quote = widen_quote(record["trace"]["quote"].strip(), example.context)
+                if not is_grounded(quote, rendered.user_text):
+                    raise AssertionError(f"quote of {example.uid} is not grounded in its rendered prompt")
             rows.append(
                 {
                     "messages": [

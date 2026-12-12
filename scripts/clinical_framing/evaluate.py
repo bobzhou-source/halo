@@ -87,7 +87,14 @@ def main(argv: list[str] | None = None) -> None:
     stress = {seed: _load_stress(data, seed) for seed in args.seeds}
     mmlu = [] if args.mmlu_limit == 0 else load_mmlu_items(data, args.mmlu_limit)
     jobs = _jobs(canonical, stress, mmlu)
-    readouts = _read(args.model, args.model_revision, args.max_model_len, [job[0] for job in jobs])
+    readouts = _read(
+        args.model,
+        args.model_revision,
+        args.max_model_len,
+        args.max_num_seqs,
+        args.moe_backend,
+        [job[0] for job in jobs],
+    )
     scored = _score_jobs(jobs, readouts)
     metrics = _metrics(scored, args)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -145,6 +152,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=_DEFAULT_MAX_MODEL_LEN,
         help="maximum prompt-plus-letter length passed to the vLLM engine",
     )
+    parser.add_argument("--max-num-seqs", type=int, default=None, help="vLLM concurrency cap; default vLLM's own")
+    parser.add_argument("--moe-backend", default=None, help="vLLM MoE kernel, e.g. triton; default vLLM's own")
     return parser.parse_args(argv)
 
 
@@ -204,11 +213,18 @@ def _cluster_id(example: Any) -> str:
     return cluster_id
 
 
-def _read(model: str, revision: str | None, max_model_len: int, prompts: Sequence[Any]) -> list[Any]:
+def _read(
+    model: str,
+    revision: str | None,
+    max_model_len: int,
+    max_num_seqs: int | None,
+    moe_backend: str | None,
+    prompts: Sequence[Any],
+) -> list[Any]:
     if not prompts:
         return []
     print(f"scoring {len(prompts)} prompts")
-    llm = build_llm(model, max_model_len, revision)
+    llm = build_llm(model, max_model_len, revision, max_num_seqs=max_num_seqs, moe_backend=moe_backend)
     return resolve_letter_readouts(llm, prompts)
 
 
