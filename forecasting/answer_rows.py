@@ -340,7 +340,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     build.add_argument("--permuted-out", type=Path, required=True)
     build.add_argument("--audit-out", type=Path, required=True)
     build.add_argument("--shuffle-seed", type=int, default=0)
-    build.add_argument("--max-prompt-tokens", type=int, default=6144)
+    build.add_argument("--max-prompt-tokens", type=int, default=11264)
     build.add_argument("--overlap-threshold", type=float, default=0.5)
     return parser.parse_args(argv)
 

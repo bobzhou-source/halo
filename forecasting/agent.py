@@ -141,6 +141,8 @@ def run_episode(
                 output = "Error: the tool call budget is spent; answer with what you have."
             calls_made += 1
             new.append({"role": "tool", "tool_call_id": call_id, "name": call["name"], "content": output})
+        rounds_left = tool_turns - sum(bool(turn["calls"]) for turn in turns)
+        new[-1]["content"] += "\n\n" + prompts.budget_line(rounds_left, calls - calls_made)
     counted = [turn["reasoning_tokens"] for turn in turns]
     return {
         "content": record["content"],

@@ -46,7 +46,7 @@ adam_beta1: 0.80
 adam_epsilon: 1.0e-5
 
 # --- Sequence lengths (the row builder drops a group whose prompt exceeds max_prompt_length) ---
-max_prompt_length: 6144
+max_prompt_length: 11264
 max_completion_length: 3072
 
 # --- Output ---

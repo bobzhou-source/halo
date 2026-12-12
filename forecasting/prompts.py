@@ -133,6 +133,13 @@ def _question_blocks(row: dict) -> list[str]:
     return blocks
 
 
+def budget_line(rounds_left: int, calls_left: int) -> str:
+    """The line closing a round of tool replies: what is left of the tool budget, so the last round is no surprise."""
+    if rounds_left <= 0 or calls_left <= 0:
+        return "[Tool budget spent. Your next message must be the final forecast.]"
+    return f"[Tool budget left: {calls_left} calls over {rounds_left} rounds.]"
+
+
 def training_variant(item_id: str) -> int | None:
     """The paraphrase a training question is asked in, fixed by its id: an index into the paraphrases for
     :data:`PARAPHRASE_SHARE` of the ids, ``None`` (the eval prompt) for the rest."""

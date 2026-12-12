@@ -71,7 +71,8 @@ def test_episode_runs_the_tool_and_feeds_its_output_back(monkeypatch):
         "role": "tool",
         "tool_call_id": "c0",
         "name": "web_search",
-        "content": "[D1] 2025-01-02 | Senate vote scheduled — The vote is set.",
+        "content": "[D1] 2025-01-02 | Senate vote scheduled — The vote is set.\n\n"
+        + prompts.budget_line(search_env.MAX_TOOL_TURNS - 1, agent.MAX_CALLS - 1),
     }
     assert final == {"role": "assistant", "content": "p <answer>0.7</answer>", "reasoning_content": "think"}
     first, second = server.requests
@@ -117,6 +118,8 @@ def test_call_budget_answers_extra_calls_with_an_error_then_forces(monkeypatch):
     outputs = [message["content"] for message in episode["messages"] if message["role"] == "tool"]
     assert outputs[0].startswith("[D1]") and outputs[1].startswith("[D1]")
     assert outputs[2].startswith("Error: the tool call budget is spent")
+    assert "budget" not in outputs[0] and outputs[2].endswith(prompts.budget_line(0, 0))
+    assert "spent" in prompts.budget_line(0, 3) and "3 calls over 2 rounds" in prompts.budget_line(2, 3)
     assert episode["tool_calls"] == 3 and episode["forced"]
     assert server.requests[-1]["tool_choice"] == "none"
 
