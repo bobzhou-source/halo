@@ -507,13 +507,14 @@ def _write_result(
     return payload
 
 
-def _parse_candidates(pairs: list[str]) -> dict[str, str]:
-    candidates = {}
+def parse_candidates(pairs: list[str], base_model: str) -> dict[str, tuple[str, str]]:
+    """Each ``NAME=PATH`` pair's request model and adapter; an empty ``PATH`` is the base model, at most once."""
+    candidates: dict[str, tuple[str, str]] = {}
     for pair in pairs:
         name, separator, path = pair.partition("=")
-        if not separator or not name or not path or name in candidates:
-            raise SystemExit(f"--candidates takes distinct NAME=PATH pairs, got {pair!r}")
-        candidates[name] = generate.resolve_adapter(path)
+        if not separator or not name or name in candidates or (not path and (base_model, "") in candidates.values()):
+            raise SystemExit(f"--candidates takes distinct NAME=PATH pairs and one NAME= base at most, got {pair!r}")
+        candidates[name] = (name, generate.resolve_adapter(path)) if path else (base_model, "")
     return candidates
 
 
@@ -552,16 +553,17 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
     if not args.skip_template_check:
         generate.render_probe(tokenizer)
     if args.candidates:
-        candidates = _parse_candidates(args.candidates)
-        results = _sample_vllm(args, prepared, tokenizer, candidates, list(candidates))
+        candidates = parse_candidates(args.candidates, args.served_model_name)
+        loras = {model: path for model, path in candidates.values() if path}
+        results = _sample_vllm(args, prepared, tokenizer, loras, [model for model, _ in candidates.values()])
         seconds = time.monotonic() - started
         selection = {}
-        for name, path in candidates.items():
+        for name, (model, path) in candidates.items():
             payload = _write_result(
                 args,
                 prepared,
                 results,
-                request_model=name,
+                request_model=model,
                 adapter=path,
                 backend=backend,
                 seconds=seconds,
@@ -604,7 +606,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=generate.DEFAULT_TEMPERATURE)
     parser.add_argument("--top-p", type=float, default=generate.DEFAULT_TOP_P)
     parser.add_argument("--backend", choices=("auto", "vllm", "hf", "openrouter"), default="auto")
-    parser.add_argument("--candidates", nargs="+", metavar="NAME=PATH", help="vllm: score several adapters at once")
+    parser.add_argument(
+        "--candidates", nargs="+", metavar="NAME=PATH", help="vllm: score several adapters at once; NAME= is the base"
+    )
     parser.add_argument("--batch-size", type=int, default=128, help="hf backend: prompts per generate call")
     parser.add_argument("--workers", type=int, default=128)
     parser.add_argument("--revision", default=generate.MODEL_REVISION)

@@ -115,16 +115,16 @@ tags: [forecasting, calibration, retrieval, offline-grpo, halo-competition]
 
 {counts}
 
-- `archive` config: training questions, each resolved before every eval question's due date, with its archive.
+- `archive` config: training questions, each resolved before every eval question's due date. They carry no `docs`:
+  the agent searched the shared CC-NEWS archive (`forecasting/news_archive.py`), which returns only articles crawled
+  before the question's `forecast_due_date`.
 - `offline` config, `main` split: Halo offline GRPO rows (`prompt`, `completions`, `rewards`, `reasoning_effort`,
-  `tools`) from eight-episode `{base}` rollouts with the archive tools. Each completion is one assistant turn (a tool
-  call or the forecast) after the question or after the first one or two tool turns of an episode, rewarded for the
-  whole trajectory: a strictly proper Brier plus clipped log score of the true outcome, minus 0.15 for a forced answer
-  and 0.03 per tool call past three; a missing forecast scores -2.
+  `tools`) from groups of {episodes} `{base}` episodes with the archive tools. Each completion is one assistant turn
+  (a tool call or the forecast) after the question or after the first one or two tool turns of an episode, rewarded
+  for the whole trajectory: a strictly proper Brier plus clipped log score of the true outcome, minus 0.15 for a
+  forced answer and 0.03 per tool call past three; a missing forecast scores -2.
 - `offline` config, `permuted` split: the same completions scored against outcomes permuted across questions, the
   falsification control.
-
-{archive}
 """
 
 _ADAPTER_CARD = """---
@@ -228,7 +228,7 @@ def publish_search_train(api: HfApi, archive_dir: Path, rollouts_dir: Path, owne
         configs=_configs_yaml(configs),
         counts=_counts(configs),
         base=BASE_MODEL,
-        archive=_SEARCH_ARCHIVE_NOTE,
+        episodes=len(configs["offline"]["main"][0]["completions"]),
         competition=COMPETITION_LINE,
     )
     _upload_dataset(api, repo, configs, card)

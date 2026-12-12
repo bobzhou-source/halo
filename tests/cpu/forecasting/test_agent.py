@@ -147,7 +147,7 @@ def test_branch_point_cuts_mid_episode_and_leaves_tools_to_compete_over(monkeypa
     assert agent.branch_point(direct) is None
 
 
-def _scripted(content, calls, tokens, nudge=False):
+def _scripted(content, calls, tokens, nudge=False, prompt_tokens=100):
     head = [{"role": "user", "content": prompts.FINAL_NUDGE}] if nudge else []
     first = {"role": "assistant", "content": content, "reasoning_content": "r"}
     return {
@@ -156,6 +156,7 @@ def _scripted(content, calls, tokens, nudge=False):
         "completion_tokens": tokens,
         "forced": nudge,
         "messages": [*head, first],
+        "turns": [{"prompt_tokens": prompt_tokens}],
     }
 
 
@@ -201,6 +202,15 @@ def test_rows_reward_the_whole_trajectory_with_the_search_reward():
     assert branch_row["rewards"][0] - branch_row["rewards"][1] == pytest.approx(
         rewards.FORCED_COST - rewards.CALL_COST
     )
+
+
+def test_rows_leave_out_only_the_group_whose_prompt_passes_the_cap():
+    decision = [_scripted(f"<answer>{p}</answer>", 0, 9, prompt_tokens=900) for p in (0.8, 0.2)]
+    episodes = [_scripted(f"<answer>{p}</answer>", 0, 9, prompt_tokens=1200) for p in (0.9, 0.1)]
+    trajectory = _trajectory("q", 1, decision, {"prefix": [], "calls": 2, "episodes": episodes})
+    assert len(agent.training_rows([trajectory])) == 2
+    (row,) = agent.training_rows([trajectory], max_prompt_tokens=1000)
+    assert row["completions"] == [[episode["messages"][0]] for episode in decision]
 
 
 def test_permuted_rows_score_against_labels_shuffled_across_questions():

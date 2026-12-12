@@ -14,6 +14,7 @@ from forecasting.eval import (
     format_comparison,
     load_forecast_rows,
     parse_args,
+    parse_candidates,
     reject_repo_output,
     resolve_backend,
     score_predictions,
@@ -430,6 +431,17 @@ def test_eval_command_parses_and_refuses_an_in_repo_output(tmp_path):
     compared = parse_args(["--compare", "base.json", "trained.json", "--control", "control.json"])
     assert compared.compare[0] == Path("base.json")
     assert compared.control == Path("control.json")
+
+
+def test_candidates_send_an_empty_path_to_the_base_model_once(tmp_path):
+    adapter = tmp_path / "adapter"
+    adapter.mkdir()
+    assert parse_candidates(["base=", f"step-60={adapter}"], "served") == {
+        "base": ("served", ""),
+        "step-60": ("step-60", str(adapter.resolve())),
+    }
+    with pytest.raises(SystemExit, match="one NAME= base"):
+        parse_candidates(["base=", "again="], "served")
 
 
 def test_load_rows_filters_the_split_and_rejects_a_missing_label(tmp_path):

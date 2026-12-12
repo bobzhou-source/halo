@@ -471,6 +471,8 @@ def rollouts(
     completions: int = 8,
     max_tokens: int = 2048,
     max_generation_seconds: int = 3000,
+    decision_share: float = 0.7,
+    max_prompt_tokens: int = 0,
     adapter: str = "",
     news_db: str = "",
 ) -> dict:
@@ -480,7 +482,8 @@ def rollouts(
     argv = [sys.executable, "-m", "forecasting.agent", "--data", data_path, "--split", split, "--limit", str(limit)]
     argv += ["--out", out_path, "--train-out", train_out_path, "--permuted-out", permuted_out_path, "--stats", stats]
     argv += ["--completions", str(completions), "--max-tokens", str(max_tokens)]
-    argv += ["--max-generation-seconds", str(max_generation_seconds)]
+    argv += ["--max-generation-seconds", str(max_generation_seconds), "--decision-share", str(decision_share)]
+    argv += ["--max-prompt-tokens", str(max_prompt_tokens)]
     if adapter:
         argv.extend(["--adapter", adapter])
     if news_db:
@@ -528,7 +531,7 @@ def evaluate_hf(
 
 @train_app.function(image=hopper_image, cpu=4, memory=16384, timeout=1800, volumes=VOLUMES, retries=0)
 def export_ema(run_dir: str, steps: str) -> list[str]:
-    """``checkpoint-N/ema-adapter`` of each listed step of ``run_dir``, the adapters ``select_dev`` compares."""
+    """``checkpoint-N/ema-adapter`` of each listed step of ``run_dir``."""
     from forecasting.ema_adapter import export_ema_adapter  # noqa: PLC0415  (halo lives only in the training images)
 
     _prepare()
@@ -548,23 +551,20 @@ def export_ema(run_dir: str, steps: str) -> list[str]:
     max_containers=1,
     scaledown_window=5,
 )
-def select_dev(
-    run_dir: str,
-    steps: str,
+def evaluate_candidates(
+    candidates: str,
     out_path: str,
     data_path: str,
-    seeds: str = "0,1",
+    split: str = "dev",
+    seeds: str = "0",
     search: bool = False,
     news_db: str = "",
 ) -> dict:
-    """Raw and EMA adapters of each listed step, scored on ``dev`` from one vLLM server (``export_ema`` first)."""
+    """Comma-separated ``NAME=PATH`` adapters (an empty ``PATH`` is the base model) scored on ``split`` from one vLLM
+    server, each into ``out_path/NAME``; returns their ``selection.json``."""
     _prepare()
-    candidates = []
-    for step in (part.strip() for part in steps.split(",")):
-        checkpoint = Path(run_dir) / f"checkpoint-{step}"
-        candidates += [f"raw-{step}={checkpoint}", f"ema-{step}={checkpoint / 'ema-adapter'}"]
-    argv = [sys.executable, "-m", "forecasting.eval", "--backend", "vllm", "--data", data_path, "--split", "dev"]
-    argv += ["--seeds", *seeds.split(","), "--out", out_path, "--candidates", *candidates]
+    argv = [sys.executable, "-m", "forecasting.eval", "--backend", "vllm", "--data", data_path, "--split", split]
+    argv += ["--seeds", *seeds.split(","), "--out", out_path, "--candidates", *candidates.split(",")]
     if search:
         argv.append("--search")
     if news_db:

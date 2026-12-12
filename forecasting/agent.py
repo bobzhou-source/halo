@@ -220,11 +220,12 @@ def _reward(episode: dict[str, Any], label: int, prior_calls: int) -> float:
 
 
 def training_rows(
-    trajectories: list[dict[str, Any]], shuffle_outcomes_seed: int | None = None
+    trajectories: list[dict[str, Any]], shuffle_outcomes_seed: int | None = None, max_prompt_tokens: int = 0
 ) -> list[dict[str, Any]]:
     """Offline-GRPO rows from :func:`sample_trajectories` records: per question a decision group and, where an
     episode reached a :func:`branch_point`, a mid-episode group. Each reward is :func:`rewards.search_reward` of the
-    whole trajectory; ``shuffle_outcomes_seed`` permutes the labels across questions first."""
+    whole trajectory; ``shuffle_outcomes_seed`` permutes the labels across questions first. A group whose prompt
+    passes a nonzero ``max_prompt_tokens`` is left out, as the trainer would cut its prompt."""
     labels = [generate.coerce_label(item["label"]) for item in trajectories]
     if shuffle_outcomes_seed is not None:
         labels = rewards.permute_labels(labels, shuffle_outcomes_seed)
@@ -236,6 +237,8 @@ def training_rows(
                 (item["prompt"] + item["branch"]["prefix"], item["branch"]["episodes"], item["branch"]["calls"])
             )
         for prompt, episodes, prior_calls in groups:
+            if max_prompt_tokens and episodes[0]["turns"][0]["prompt_tokens"] > max_prompt_tokens:
+                continue
             heads, completions = zip(*(_first_answer_turn(episode) for episode in episodes), strict=True)
             rows.append(
                 {
@@ -371,9 +374,9 @@ def sample_trajectories(args: argparse.Namespace) -> dict[str, Any]:
     if len(trajectories) * 2 < len(items):
         raise RuntimeError(f"only {len(trajectories)} of {len(items)} questions completed:\n" + "\n".join(errors[:8]))
     generate.write_jsonl(args.out, trajectories)
-    main_rows = training_rows(trajectories)
+    main_rows = training_rows(trajectories, max_prompt_tokens=args.max_prompt_tokens)
     generate.write_jsonl(args.train_out, main_rows)
-    generate.write_jsonl(args.permuted_out, training_rows(trajectories, args.shuffle_seed))
+    generate.write_jsonl(args.permuted_out, training_rows(trajectories, args.shuffle_seed, args.max_prompt_tokens))
     stats = rollout_summary(trajectories)
     stats.update(
         {
@@ -408,6 +411,7 @@ def rollout_summary(trajectories: list[dict[str, Any]]) -> dict[str, Any]:
         "malformed_rate": sum(scoring.extract_probability(episode["content"]) is None for episode, _ in episodes)
         / len(episodes),
         "log_score_mean": sum(_primary(episode, label) for episode, label in episodes) / len(episodes),
+        "groups": len(trajectories) + len(branches),
         "branches": len(branches),
         "branch_prompt_tokens": generate.percentiles(
             [float(episode["turns"][0]["prompt_tokens"]) for branch in branches for episode in branch["episodes"]]
@@ -428,6 +432,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--permuted-out", type=Path, required=True)
     parser.add_argument("--stats", type=Path)
     parser.add_argument("--shuffle-seed", type=int, default=0)
+    parser.add_argument("--max-prompt-tokens", type=int, default=0, help="leave out longer groups (0: keep all)")
     parser.add_argument("--completions", type=int, default=generate.DEFAULT_COMPLETIONS)
     parser.add_argument("--max-tokens", type=int, default=generate.DEFAULT_MAX_TOKENS)
     parser.add_argument("--temperature", type=float, default=generate.DEFAULT_TEMPERATURE)
