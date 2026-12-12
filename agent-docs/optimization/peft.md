@@ -352,6 +352,31 @@ the grouped expert adapters fold into the grouped-GEMM compute; attn + experts i
 On `qwen3-30b-a3b` (128 experts) at `ep2`, experts-only r=64 is 9.39% trainable at 9,894 tok/s/GPU and
 46.7 GiB. At batch 1 tok/s/GPU varies ±10% run-to-run.
 
+### Fused LoRA linear
+
+PEFT's LoRA `Linear` forward computes `base(x) + lora_B(lora_A(dropout(x))) * scaling` as separate ops, so each
+adapter writes its rank-wide product out at full width, scales it and adds it, and its backward scales the output
+gradient at full width, applies the dropout mask and adds the two input gradients. `halo/models/lora_linear.py`
+replaces that forward at load with one autograd node behind `HALO_LORA_FUSED_LINEAR` (on by default,
+[Environment variables](../reference/configuration-reference.md#environment-variables)). The node:
+
+- folds the scaling into the up-projection GEMM, which adds into the base output in place
+- scales the rank-wide gradients instead of the output gradient
+- applies the mask while it adds the adapter's input gradient
+
+It saves the tensors upstream's graph saves (the dropout output, its mask and the rank-wide activation), so peak
+memory does not change. It draws the dropout mask through `native_dropout`, as `nn.Dropout` does on CUDA, so a
+checkpoint recompute replays the same mask. A power-of-two scaling (the usual `lora_alpha = 2r`) gives the adapters
+bitwise upstream's gradients. The output and the input gradient round once where upstream rounds twice. On one
+H200, the Muse Glimmer LoRA reference row (`muse-glimmer-30b-sft-lora-1gpu`, r=64 on all seven projections, one
+launch per point) went from 2,979 to 3,590 tokens per second at seq 1k, 2,988 to 3,034 at 4k × 5 and 2,830 to 2,934
+at 16k, at unchanged peaks.
+
+A call the node cannot match runs PEFT's forward. That covers several active adapters, a variant such as DoRA, a
+merged or disabled adapter, a quantized or FSDP-wrapped `Linear`, a DTensor, a trainable base, a hook on the base or
+an adapter, mixed dtypes and extra forward arguments. `tests/cpu/models/test_lora_linear.py` compares the node with
+PEFT's forward.
+
 ## Reference model handling
 
 Non-CP offline GRPO and Async GRPO with Environments disable the adapter (`disable_adapter()`) to compute reference log-probs
