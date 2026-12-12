@@ -17,7 +17,7 @@ from forecasting.news_archive import NEWS_ID_PREFIX, NewsArchive, query_terms
 
 MAX_TOOL_TURNS = 4
 SNIPPET_CHARS = 200
-ARTICLE_CHARS = 4800
+ARTICLE_CHARS = 2800
 MAX_TOP_K = 5
 
 _BM25_K1 = 1.2

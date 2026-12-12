@@ -28,6 +28,14 @@ NEUTRAL_SECONDARY = 0.5
 # Secondaries are compared at this many decimals: judge arithmetic leaves float noise (0.5199999999999999 vs 0.52)
 # that no shaped reward can order, and no rubric resolves finer.
 SECONDARY_DECIMALS = 6
+# The search-episode reward: Brier plus a clipped log score, minus a forced-answer and an excess-call cost.
+LOG_WEIGHT = 0.25
+LOG_CLIP = 0.02
+FORCED_COST = 0.15
+FREE_CALLS = 3
+CALL_COST = 0.03
+# Strictly below the worst valid forecast's -1 + 0.25 * ln(0.02) ≈ -1.978 under the same costs.
+MALFORMED_REWARD = -2.0
 
 
 def _as_float(value: object, *, what: str) -> float:
@@ -104,6 +112,18 @@ def lexicographic_rewards(primary: list[float], secondary: list[float]) -> list[
             break
         shaped = _shape(primaries, secondaries, delta)
     raise RuntimeError("lexicographic shaping could not preserve primary order in float64")
+
+
+def search_reward(probability: float | None, label: int, *, forced: bool, total_calls: int) -> float:
+    """``-(p - y)^2 + 0.25 ln(clip(p_y, 0.02, 0.98))`` minus 0.15 for a forced answer and 0.03 per call past three;
+    a missing ``probability`` scores :data:`MALFORMED_REWARD` minus the same costs. The forecast terms are strictly
+    proper, and the costs do not depend on ``p``."""
+    cost = FORCED_COST * float(forced) + CALL_COST * max(0, total_calls - FREE_CALLS)
+    if probability is None:
+        return MALFORMED_REWARD - cost
+    p_true = probability if label == 1 else 1.0 - probability
+    clipped = min(max(p_true, LOG_CLIP), 1.0 - LOG_CLIP)
+    return -((probability - label) ** 2) + LOG_WEIGHT * math.log(clipped) - cost
 
 
 def permute_labels(labels: Sequence[int], seed: int) -> list[int]:

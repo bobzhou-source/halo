@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from forecasting import agent, generate, prompts, rewards, scoring, search_env
+from forecasting import agent, generate, prompts, rewards, search_env
 
 _DOCS = [
     {"doc_id": "D1", "title": "Senate vote scheduled", "published_date": "2025-01-02", "text": "The vote is set."},
@@ -132,13 +132,17 @@ def test_hosted_requests_carry_no_reasoning_history(monkeypatch):
     assert all("reasoning_content" not in message for message in server.requests[1]["messages"])
 
 
-def test_branch_point_drops_the_answer_and_the_nudge(monkeypatch):
-    search = [("search_archive", {"query": "vote"})]
-    replies = [_reply(calls=search) for _ in range(search_env.MAX_TOOL_TURNS)] + [_reply("<answer>0.4</answer>")]
+def test_branch_point_cuts_mid_episode_and_leaves_tools_to_compete_over(monkeypatch):
+    two = [("search_archive", {"query": "vote"}), ("search_archive", {"query": "poll"})]
+    replies = [_reply(calls=two) for _ in range(search_env.MAX_TOOL_TURNS)] + [_reply("<answer>0.4</answer>")]
     forced, _ = _episode(monkeypatch, replies)
     prefix, tool_turns, calls = agent.branch_point(forced)
-    assert prefix == forced["messages"][:-2] and prefix[-1]["role"] == "tool"
-    assert (tool_turns, calls) == (0, agent.MAX_CALLS - search_env.MAX_TOOL_TURNS)
+    tool_turn_ends = [i for i, m in enumerate(forced["messages"]) if m["role"] == "assistant" and m.get("tool_calls")]
+    assert prefix == forced["messages"][: tool_turn_ends[agent.BRANCH_TURNS]] and prefix[-1]["role"] == "tool"
+    assert (tool_turns, calls) == (search_env.MAX_TOOL_TURNS - agent.BRANCH_TURNS, agent.MAX_CALLS - 4)
+    many = [("search_archive", {"query": str(i)}) for i in range(agent.MAX_CALLS - 1)]
+    greedy, _ = _episode(monkeypatch, [_reply(calls=many), _reply(calls=two), _reply("<answer>0.4</answer>")])
+    assert agent.branch_point(greedy) is None
     direct, _ = _episode(monkeypatch, [_reply("<answer>0.4</answer>")])
     assert agent.branch_point(direct) is None
 
@@ -167,10 +171,10 @@ def _trajectory(item_id, label, decision, branch=None):
     }
 
 
-def test_rows_score_the_episode_outcome_and_break_ties_by_efficiency():
+def test_rows_reward_the_whole_trajectory_with_the_search_reward():
     decision = [
         _scripted("<answer>0.8</answer>", 0, 100),
-        _scripted("<answer>0.8</answer>", 3, 100),
+        _scripted("<answer>0.8</answer>", 5, 100),
         _scripted("<answer>0.2</answer>", 0, 50),
         _scripted("no answer", 0, 10),
     ]
@@ -178,24 +182,25 @@ def test_rows_score_the_episode_outcome_and_break_ties_by_efficiency():
     branch = {
         "prefix": prefix,
         "calls": 2,
-        "episodes": [
-            _scripted("<answer>0.9</answer>", 0, 9, nudge=True),
-            _scripted("<answer>0.1</answer>", 0, 9, True),
-        ],
+        "episodes": [_scripted("<answer>0.9</answer>", 2, 9), _scripted("<answer>0.9</answer>", 0, 9, nudge=True)],
     }
     (decision_row, branch_row) = agent.training_rows([_trajectory("q", 1, decision, branch)])
     assert decision_row["prompt"] == _trajectory("q", 1, decision)["prompt"]
     assert decision_row["completions"] == [[episode["messages"][0]] for episode in decision]
     assert json.loads(decision_row["tools"]) == search_env.TOOLS
-    shaped = decision_row["rewards"]
-    assert shaped[0] > shaped[1] > shaped[2] > shaped[3]
-    primary = [scoring.paper_log_reward(p, 1) for p in (0.8, 0.8, 0.2, None)]
-    gap = min(abs(a - b) for a in primary for b in primary if a != b)
-    assert all(abs(r - p) <= gap / 4 for r, p in zip(shaped, primary, strict=True))
-    nudge = {"role": "user", "content": prompts.FINAL_NUDGE}
-    assert branch_row["prompt"] == [*_trajectory("q", 1, decision)["prompt"], *prefix, nudge]
-    assert branch_row["completions"] == [[episode["messages"][1]] for episode in branch["episodes"]]
-    assert branch_row["rewards"][0] > branch_row["rewards"][1]
+    assert decision_row["rewards"] == [
+        rewards.search_reward(0.8, 1, forced=False, total_calls=0),
+        rewards.search_reward(0.8, 1, forced=False, total_calls=5),
+        rewards.search_reward(0.2, 1, forced=False, total_calls=0),
+        rewards.MALFORMED_REWARD,
+    ]
+    assert branch_row["rewards"] == [
+        rewards.search_reward(0.9, 1, forced=False, total_calls=4),
+        rewards.search_reward(0.9, 1, forced=True, total_calls=2),
+    ]
+    assert branch_row["rewards"][0] - branch_row["rewards"][1] == pytest.approx(
+        rewards.FORCED_COST - rewards.CALL_COST
+    )
 
 
 def test_permuted_rows_score_against_labels_shuffled_across_questions():
@@ -209,12 +214,6 @@ def test_permuted_rows_score_against_labels_shuffled_across_questions():
     rows = agent.training_rows(trajectories, shuffle_outcomes_seed=3)
     for row, label in zip(rows, shuffled, strict=True):
         assert (row["rewards"][0] > row["rewards"][1]) == (label == 1)
-
-
-def test_efficiency_prefers_few_calls_then_brevity():
-    assert agent.efficiency(0, 0) == agent.efficiency(agent.EFFICIENT_CALLS, 0) == 1.0
-    assert agent.efficiency(agent.EFFICIENT_CALLS + 2, 0) < agent.efficiency(agent.EFFICIENT_CALLS + 1, 0)
-    assert agent.efficiency(1, 100) > agent.efficiency(1, 2000) > agent.efficiency(1, agent.CONCISE_TOKENS) == 0.5
 
 
 if __name__ == "__main__":

@@ -163,13 +163,12 @@ def test_open_normalizes_before_it_clips():
 
 
 def test_open_prefers_a_paragraph_break_in_the_last_quarter():
-    assert ARTICLE_CHARS == 4800
-    left = "A" * 3600
+    left = "A" * (ARTICLE_CHARS * 3 // 4)
     text = left + "\n" + ("word " * 30) + "End. " + ("z" * 1500)
     assert len(text) > ARTICLE_CHARS
     window = text[:ARTICLE_CHARS]
-    assert window.rfind("\n") == 3600
-    assert window.rfind(". ") > 3600
+    assert window.rfind("\n") == len(left)
+    assert window.rfind(". ") > len(left)
     clipped = SearchArchive([_doc("D", "Title", text)]).open("D")["text"]
     assert clipped == left + _MARKER
     assert ARTICLE_CHARS + len(_MARKER) >= len(clipped)
@@ -178,18 +177,16 @@ def test_open_prefers_a_paragraph_break_in_the_last_quarter():
 
 
 def test_open_uses_a_sentence_end_when_the_paragraph_break_is_earlier():
-    prefix = ("B" * 3599) + "\n"
-    mid = "c" * 600
+    prefix = ("B" * (ARTICLE_CHARS * 3 // 4 - 1)) + "\n"
+    mid = "c" * (ARTICLE_CHARS // 8)
     text = prefix + mid + ". " + ("d" * 2000)
-    assert text[3599] == "\n"
-    assert text[4200:4202] == ". "
     assert len(text) > ARTICLE_CHARS
     clipped = SearchArchive([_doc("D", "Title", text)]).open("D")["text"]
     assert clipped == prefix + mid + "." + _MARKER
     body = clipped[: -len(_MARKER)]
     assert "d" not in body
     assert body.endswith(".")
-    assert body[3599] == "\n"
+    assert body[len(prefix) - 1] == "\n"
     assert ARTICLE_CHARS + len(_MARKER) >= len(clipped)
 
 
@@ -297,7 +294,6 @@ def test_constructor_rejects_duplicates_and_missing_fields():
 def test_tools_schema_matches_the_two_functions():
     assert MAX_TOOL_TURNS == 4
     assert SNIPPET_CHARS == 200
-    assert ARTICLE_CHARS == 4800
     assert MAX_TOP_K == 5
     assert [item["type"] for item in TOOLS] == ["function", "function"]
     by_name = {item["function"]["name"]: item["function"] for item in TOOLS}

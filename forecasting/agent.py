@@ -25,9 +25,10 @@ logger = logging.getLogger(__name__)
 # Bounds the longest episode: 8 tool replies of at most ~1,300 tokens and five turns of max_tokens.
 EPISODE_MODEL_LEN = 32768
 MAX_CALLS = 2 * search_env.MAX_TOOL_TURNS
-# The tool-efficiency tie-breaker: full marks for at most this many calls, and for fewer tokens out of this many.
-EFFICIENT_CALLS = 2
-CONCISE_TOKENS = 4096
+# A final-answer group branches after this many tool-using turns at most, and only while the continuation still
+# holds a tool turn and this many calls, so its completions choose between searching on and answering.
+BRANCH_TURNS = 2
+BRANCH_MIN_CALLS = 2
 # A forced turn that writes no probability (it tries to call a tool as text) is sampled again this many times.
 FORCED_RETRIES = 2
 TOOLS_JSON = json.dumps(search_env.TOOLS)
@@ -178,26 +179,25 @@ def complete_episodes(
     return generate.run_jobs(jobs, work, workers=workers, deadline=deadline)
 
 
-def efficiency(calls: int, completion_tokens: int) -> float:
-    """The tool-efficiency tie-breaker in [0, 1]: half for at most :data:`EFFICIENT_CALLS` calls (less per extra
-    call), half for brevity against :data:`CONCISE_TOKENS`."""
-    call_score = 1.0 if calls <= EFFICIENT_CALLS else EFFICIENT_CALLS / calls
-    return 0.5 * call_score + 0.5 * (1.0 - min(1.0, completion_tokens / CONCISE_TOKENS))
-
-
 def branch_point(episode: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int] | None:
-    """Where a final-answer group starts in ``episode``: its messages before the answering turn (and before the
-    nudge, which the continuation adds itself), with the tool turns and calls it has left. ``None`` without a tool
-    call."""
-    if not episode["tool_calls"]:
-        return None
-    end = len(episode["messages"]) - (2 if episode["forced"] else 1)
-    used_turns = sum(bool(turn["calls"]) for turn in episode["turns"])
-    return (
-        episode["messages"][:end],
-        max(0, search_env.MAX_TOOL_TURNS - used_turns),
-        max(0, MAX_CALLS - episode["tool_calls"]),
-    )
+    """Where a mid-episode group starts in ``episode``: its messages through the tool replies of its first or second
+    tool-using turn, the latest that leaves a tool turn and :data:`BRANCH_MIN_CALLS` calls, with the tool turns and
+    calls left. ``None`` when no such point exists."""
+    cuts = []
+    calls = 0
+    for index, message in enumerate(episode["messages"]):
+        if message["role"] == "assistant" and message.get("tool_calls"):
+            calls += len(message["tool_calls"])
+            end = index + 1
+            while end < len(episode["messages"]) and episode["messages"][end]["role"] == "tool":
+                end += 1
+            cuts.append((end, calls))
+    for turns_used in range(min(BRANCH_TURNS, len(cuts)), 0, -1):
+        end, used = cuts[turns_used - 1]
+        tool_turns, calls_left = search_env.MAX_TOOL_TURNS - turns_used, MAX_CALLS - used
+        if tool_turns >= 1 and calls_left >= BRANCH_MIN_CALLS:
+            return episode["messages"][:end], tool_turns, calls_left
+    return None
 
 
 def _first_answer_turn(episode: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -210,12 +210,21 @@ def _primary(episode: dict[str, Any], label: int) -> float:
     return scoring.paper_log_reward(scoring.extract_probability(episode["content"]), label)
 
 
+def _reward(episode: dict[str, Any], label: int, prior_calls: int) -> float:
+    return rewards.search_reward(
+        scoring.extract_probability(episode["content"]),
+        label,
+        forced=episode["forced"],
+        total_calls=prior_calls + episode["tool_calls"],
+    )
+
+
 def training_rows(
     trajectories: list[dict[str, Any]], shuffle_outcomes_seed: int | None = None
 ) -> list[dict[str, Any]]:
     """Offline-GRPO rows from :func:`sample_trajectories` records: per question a decision group and, where an
-    episode called a tool, a final-answer group. Each reward is the episode's log score with :func:`efficiency` as a
-    rank-preserving tie-breaker; ``shuffle_outcomes_seed`` permutes the labels across questions first."""
+    episode reached a :func:`branch_point`, a mid-episode group. Each reward is :func:`rewards.search_reward` of the
+    whole trajectory; ``shuffle_outcomes_seed`` permutes the labels across questions first."""
     labels = [generate.coerce_label(item["label"]) for item in trajectories]
     if shuffle_outcomes_seed is not None:
         labels = rewards.permute_labels(labels, shuffle_outcomes_seed)
@@ -228,15 +237,11 @@ def training_rows(
             )
         for prompt, episodes, prior_calls in groups:
             heads, completions = zip(*(_first_answer_turn(episode) for episode in episodes), strict=True)
-            primary = [_primary(episode, label) for episode in episodes]
-            secondary = [
-                efficiency(prior_calls + episode["tool_calls"], episode["completion_tokens"]) for episode in episodes
-            ]
             rows.append(
                 {
                     "prompt": [*prompt, *heads[0]],
                     "completions": [[completion] for completion in completions],
-                    "rewards": rewards.lexicographic_rewards(primary, secondary),
+                    "rewards": [_reward(episode, label, prior_calls) for episode in episodes],
                     "reasoning_effort": item["reasoning_effort"],
                     "tools": TOOLS_JSON,
                 }

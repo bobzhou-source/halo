@@ -10,6 +10,7 @@ import pytest
 
 from forecasting.prompts import EVIDENCE_HEADER
 from forecasting.rewards import (
+    MALFORMED_REWARD,
     NEUTRAL_SECONDARY,
     TIE_DELTA,
     build_offline_grpo_rows,
@@ -18,6 +19,7 @@ from forecasting.rewards import (
     lexicographic_rewards,
     main,
     merge_secondary_scores,
+    search_reward,
     tied_completion_indices,
 )
 from forecasting.scoring import MALFORMED_LOG_REWARD, paper_log_reward
@@ -275,6 +277,24 @@ def test_evidence_mix_refuses_a_share_it_cannot_reach():
     rollouts = [_mix_rollout(str(index), index < 9) for index in range(10)]
     with pytest.raises(ValueError, match="without evidence wanted"):
         evidence_mix(rollouts, 0.5, seed=0)
+
+
+@pytest.mark.parametrize(("forced", "total_calls"), [(False, 0), (False, 3), (True, 2), (True, 8)])
+def test_the_search_reward_is_strictly_proper_and_ranks_malformed_last(forced, total_calls):
+    grid = np.round(np.linspace(0.0, 1.0, 1001), 3)
+    for q in np.round(np.linspace(0.005, 0.995, 199), 3):
+        expected = [
+            q * search_reward(p, 1, forced=forced, total_calls=total_calls)
+            + (1 - q) * search_reward(p, 0, forced=forced, total_calls=total_calls)
+            for p in grid
+        ]
+        best = int(np.argmax(expected))
+        assert grid[best] == q
+        assert sorted(expected)[-2] < expected[best]
+    worst = min(search_reward(p, y, forced=forced, total_calls=total_calls) for p in grid for y in (0, 1))
+    malformed = search_reward(None, 1, forced=forced, total_calls=total_calls)
+    assert malformed < worst
+    assert search_reward(None, 0, forced=False, total_calls=0) == MALFORMED_REWARD
 
 
 if __name__ == "__main__":
