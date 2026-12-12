@@ -104,7 +104,11 @@ class NewsArchive:
         for size, expression in tiers + single:
             if newest and size == 1 and found:
                 break
-        top = list(found.items())[:limit]
+            for (doc_id,) in connection.execute(_NEWEST, (expression, end, start, limit)):
+                found.setdefault(doc_id, size)
+            if len(found) >= limit and not newest:
+                break
+        top = (sorted(found.items(), reverse=True) if newest else list(found.items()))[:limit]
         if not top:
             return []
         marks = ",".join("?" * len(top))

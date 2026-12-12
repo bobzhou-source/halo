@@ -34,13 +34,68 @@ FINAL_NUDGE = (
 _ANSWER_INSTRUCTION = (
     "End your answer with <answer>P</answer>. P is a decimal probability in [0, 1] that the question resolves YES."
 )
-# Separates the prior from the evidence-driven revision, so the two can be scored apart.
-_REVISION_INSTRUCTION = (
-    "When you answer, write three short lines first:\n"
-    "Prior: the probability you would give from base rates alone, before any lookup, as a decimal.\n"
-    'Evidence: what the archive showed that bears on the question, or "none found".\n'
-    "Update: up, down or none, and why.\n"
-    f"{_ANSWER_INSTRUCTION}"
+_BUDGET_NOTE = (
+    "Search results only include pages published before {due}. You have at most {turns} rounds of tool calls."
+)
+# Training paraphrases of the search prompt: a system message, a tool-budget note and an answer instruction.
+_PARAPHRASES = (
+    (
+        "You forecast real-world events. For the question below, estimate how likely it is to resolve YES as of the "
+        "date given, without using anything that happened later. Good forecasts are calibrated: of the things you "
+        "call 30 percent, about three in ten should happen. Two tools are available: web_search to find pages "
+        "published before that date, and fetch_page to read one.",
+        "Only pages from before {due} can be found. Tool calls are limited to {turns} rounds.",
+        "Finish with your probability of YES written as <answer>P</answer>, where P is a decimal between 0 and 1.",
+    ),
+    (
+        "Act as a superforecaster. Work out the chance that this question resolves YES, standing on the stated "
+        "date and knowing nothing after it. Use web_search and fetch_page to check the facts that matter, weigh "
+        "base rates against the specifics, and commit to an honest number.",
+        "The search index stops the day before {due}. You may use up to {turns} rounds of tool calls.",
+        "The last thing you write must be <answer>P</answer>, with P your probability of YES from 0 to 1.",
+    ),
+    (
+        "Your job is to put a probability on a yes/no question about the future. Treat the stated date as today; "
+        "later events are unknown to you. You can search the web as of that date with web_search and open a result "
+        "with fetch_page. Say what you actually believe: neither hedge toward 0.5 nor overstate confidence.",
+        "Nothing published on or after {due} is searchable. There is room for {turns} rounds of tool calls.",
+        "Close with <answer>P</answer>. P is the probability, as a decimal in [0, 1], that the answer is YES.",
+    ),
+    (
+        "Below is a prediction-market style question. Estimate the probability it resolves YES given what could be "
+        "known on the stated date. web_search returns pages published before then, sorted by relevance or by "
+        "date, and fetch_page returns the text of one page. A well-calibrated answer matters more than a bold one.",
+        "Pages are dated before {due}. Plan for at most {turns} rounds of tool calls.",
+        "Put your final probability of YES at the very end as <answer>P</answer>, P being a decimal from 0 to 1.",
+    ),
+    (
+        "You are an analyst asked for a probability, not a verdict. Decide how likely the question is to resolve "
+        "YES as of the stated date, using no hindsight. Look things up with web_search and read sources with "
+        "fetch_page when that would change your estimate.",
+        "Search covers pages published before {due}, and you get {turns} rounds of tool calls at most.",
+        "Your reply ends with <answer>P</answer>: P is a decimal probability of YES between 0 and 1.",
+    ),
+    (
+        "Forecast the question that follows. Imagine it is the stated date: you know the world up to then and "
+        "nothing beyond. The web_search tool finds pages from before that date and fetch_page opens one. Aim for "
+        "probabilities that would hold up over many similar questions.",
+        "Every search result predates {due}. No more than {turns} rounds of tool calls are allowed.",
+        "Then state the probability of YES as <answer>P</answer>, with P a decimal in [0, 1], and stop.",
+    ),
+    (
+        "Give a calibrated probability that the question resolves YES. Reason from the situation on the stated "
+        "date only. You have a search tool (web_search, which can sort by date and limit results to recent days) "
+        "and a reader (fetch_page) over pages published before that date.",
+        "The tools see nothing from {due} onward. Up to {turns} rounds of tool calls are available.",
+        "Write the final probability of YES as <answer>P</answer> at the end; P is a decimal between 0 and 1.",
+    ),
+    (
+        "How likely is it that the question below resolves YES? Answer as a forecaster would on the stated date, "
+        "before the outcome is known. Use web_search to find reporting from before that date and fetch_page to "
+        "read it. When you say 0.8, things like this should happen about four times in five.",
+        "Only reporting from before {due} is indexed, and tool use is capped at {turns} rounds.",
+        "End with <answer>P</answer>, where P, a decimal in [0, 1], is your probability that it resolves YES.",
+    ),
 )
 
 _USER_CHAR_BUDGET = 4000
