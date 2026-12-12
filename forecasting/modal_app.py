@@ -495,6 +495,37 @@ def rollouts(
     return _read_json(Path(stats))
 
 
+@app.function(
+    image=vllm_image,
+    gpu="H200",
+    timeout=5400,
+    volumes=VOLUMES,
+    secrets=[secret],
+    retries=0,
+    max_containers=1,
+    scaledown_window=5,
+)
+def answer_rollouts(
+    items_path: str,
+    news_db: str,
+    out_path: str,
+    limit: int = 0,
+    completions: int = 8,
+    max_tokens: int = 2048,
+    max_generation_seconds: int = 3000,
+) -> dict:
+    """G episodes per tool-history item (``forecasting.answer_sampling``), one H200."""
+    _prepare()
+    argv = [sys.executable, "-m", "forecasting.answer_sampling", "--items", items_path, "--news-db", news_db]
+    argv += ["--out", out_path, "--limit", str(limit), "--completions", str(completions)]
+    argv += ["--max-tokens", str(max_tokens), "--max-generation-seconds", str(max_generation_seconds)]
+    try:
+        _run(argv)
+    finally:
+        volume.commit()
+    return {"out": out_path, "bytes": Path(out_path).stat().st_size}
+
+
 @train_app.function(
     image=hopper_image,
     gpu="H200",
@@ -559,9 +590,11 @@ def evaluate_candidates(
     seeds: str = "0",
     search: bool = False,
     news_db: str = "",
+    concurrency: int = 0,
 ) -> dict:
     """Comma-separated ``NAME=PATH`` adapters (an empty ``PATH`` is the base model) scored on ``split`` from one vLLM
-    server, each into ``out_path/NAME``; returns their ``selection.json``."""
+    server, each into ``out_path/NAME``; returns their ``selection.json``. A positive ``concurrency`` sets both the
+    episode workers and vLLM's ``max_num_seqs``."""
     _prepare()
     argv = [sys.executable, "-m", "forecasting.eval", "--backend", "vllm", "--data", data_path, "--split", split]
     argv += ["--seeds", *seeds.split(","), "--out", out_path, "--candidates", *candidates.split(",")]
@@ -569,6 +602,8 @@ def evaluate_candidates(
         argv.append("--search")
     if news_db:
         argv.extend(["--news-db", news_db])
+    if concurrency:
+        argv.extend(["--workers", str(concurrency), "--max-num-seqs", str(concurrency)])
     try:
         _run(argv)
     finally:
@@ -592,8 +627,10 @@ def general_check(
     mmlu: int = 300,
     gsm8k: int = 300,
     instructions: int = 150,
+    concurrency: int = 0,
 ) -> dict:
-    """Score the fixed MMLU, GSM8K, and instruction subsets on one H200."""
+    """Score the fixed MMLU, GSM8K, and instruction subsets on one H200. A positive ``concurrency`` sets both the
+    request workers and vLLM's ``max_num_seqs``."""
     _prepare()
     argv = [
         sys.executable,
@@ -610,6 +647,8 @@ def general_check(
     ]
     if adapter:
         argv.extend(["--adapter", adapter])
+    if concurrency:
+        argv.extend(["--workers", str(concurrency), "--max-num-seqs", str(concurrency)])
     try:
         _run(argv)
     finally:

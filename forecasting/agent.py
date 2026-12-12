@@ -200,7 +200,7 @@ def branch_point(episode: dict[str, Any]) -> tuple[list[dict[str, Any]], int, in
     return None
 
 
-def _first_answer_turn(episode: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def first_answer_turn(episode: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The user nudge that opens ``episode`` (if any) and its first assistant turn."""
     head = [message for message in episode["messages"][:1] if message["role"] == "user"]
     return head, episode["messages"][len(head)]
@@ -239,7 +239,7 @@ def training_rows(
         for prompt, episodes, prior_calls in groups:
             if max_prompt_tokens and episodes[0]["turns"][0]["prompt_tokens"] > max_prompt_tokens:
                 continue
-            heads, completions = zip(*(_first_answer_turn(episode) for episode in episodes), strict=True)
+            heads, completions = zip(*(first_answer_turn(episode) for episode in episodes), strict=True)
             rows.append(
                 {
                     "prompt": [*prompt, *heads[0]],

@@ -193,17 +193,17 @@ def build_shard(raw_dir: Path, month: str, out: Path) -> dict[str, Any]:
     return {"month": month, "kept": kept, **stats}
 
 
-def question_queries(splits: tuple[str, ...] = ("train", "dev", "test", "fresh")) -> list[dict[str, str]]:
-    """Each question's id, split, due day and keyword query, the input of ``candidates``."""
+def question_queries(paths: list[Path]) -> list[dict[str, str]]:
+    """Each question's id, split (its file's stem), due day and keyword query, the input of ``candidates``."""
     return [
         {
             "id": row["id"],
-            "split": name,
+            "split": path.stem,
             "due": str(row["forecast_due_date"]),
             "query": keyword_query(str(row["question"])),
         }
-        for name in splits
-        for row in load_jsonl(SPLITS_DIR / f"{name}.jsonl")
+        for path in paths
+        for row in load_jsonl(path)
     ]
 
 
@@ -353,6 +353,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     queries = commands.add_parser("queries", help="write every question's keyword query")
     queries.add_argument("--out", type=Path, required=True)
+    queries.add_argument(
+        "--data",
+        type=Path,
+        nargs="+",
+        default=[SPLITS_DIR / f"{name}.jsonl" for name in ("train", "dev", "test", "fresh")],
+        help="question files; each file's stem is its split",
+    )
     shard = commands.add_parser("shard", help="filter and index one month")
     shard.add_argument("--raw", type=Path, required=True)
     shard.add_argument("--month", required=True)
@@ -374,7 +381,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     hits = commands.add_parser("hitrate", help="retrieval hit rates and latency per split")
     hits.add_argument("--db", type=Path, required=True)
     hits.add_argument("--queries", type=Path, required=True)
-    hits.add_argument("--sample", nargs="+", default=["train=1000", "dev=200", "fresh=200"])
+    hits.add_argument("--sample", nargs="+", default=["train=1000", "dev=200", "fresh=200"], help="SPLIT=COUNT")
     hits.add_argument("--seed", type=int, default=0)
     return parser.parse_args(argv)
 
@@ -384,7 +391,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     started = time.monotonic()
     if args.command == "queries":
-        write_jsonl(args.out, question_queries())
+        write_jsonl(args.out, question_queries(args.data))
         return
     if args.command == "shard":
         report = build_shard(args.raw, args.month, args.out)
