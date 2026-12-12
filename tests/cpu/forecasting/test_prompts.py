@@ -1,8 +1,10 @@
 """Prompt text carries the forecast date, the answer format, and the evidence."""
 
+import re
+
 import pytest
 
-from forecasting.prompts import REASONING_EFFORT, build_messages
+from forecasting.prompts import REASONING_EFFORT, build_messages, build_search_messages, training_variant
 
 
 def _row(**extra) -> dict:
@@ -21,7 +23,7 @@ def _row(**extra) -> dict:
 
 
 def test_messages_name_the_date_the_format_and_the_evidence():
-    assert REASONING_EFFORT == "medium"
+    assert REASONING_EFFORT == "high"
     messages = build_messages(
         _row(
             evidence=[
@@ -71,6 +73,30 @@ def test_long_evidence_stays_inside_the_character_budget():
     )
     assert len(messages[1]["content"]) <= 4000
     assert "https://example.com/a" in messages[1]["content"]
+
+
+def test_training_paraphrases_cover_all_eight_variants_at_the_intended_rate():
+    item_ids = [f"question-{index}" for index in range(2000)]
+    assignments = [training_variant(item_id) for item_id in item_ids]
+    assert assignments == [training_variant(item_id) for item_id in item_ids]
+    chosen = [variant for variant in assignments if variant is not None]
+    assert set(chosen) == set(range(8))
+    assert 0.5 <= len(chosen) / len(item_ids) <= 0.7
+
+
+def test_search_prompts_preserve_the_final_answer_format_across_all_variants():
+    row = _row()
+    neutral = build_search_messages(row, 4, variant=None)
+    assert neutral == build_search_messages({**row, "id": "other"}, 4)
+    variants = [build_search_messages(row, 4, variant) for variant in range(8)]
+    assert len({tuple(message["content"] for message in messages) for messages in [neutral, *variants]}) == 9
+    for system, user in [neutral, *variants]:
+        assert "web_search" in system["content"] and "fetch_page" in system["content"]
+        prompt = system["content"] + "\n" + user["content"]
+        assert "Reason briefly" not in prompt and "Prior:" not in prompt
+        instruction = user["content"].split("\n\n")[-1]
+        assert "<answer>P</answer>" in instruction
+        assert re.search(r"\b(end|finish|last|close|ends|stop)\b", instruction.lower())
 
 
 if __name__ == "__main__":

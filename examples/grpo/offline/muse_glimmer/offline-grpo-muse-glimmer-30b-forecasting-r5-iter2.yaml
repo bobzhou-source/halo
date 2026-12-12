@@ -1,0 +1,77 @@
+# Offline GRPO — Muse Glimmer 30B light LoRA (r16) on on-policy answer-turn rows (forecasting/answer_rows.py), one GPU.
+# Rows are prompt / completions / rewards / reasoning_effort / tools. A prompt is a question and the tool history
+# the first-round adapter reached on it with web_search and fetch_page; each completion is the next assistant turn (the
+# answer, or one more tool call where budget was left). Its reward scores the whole trajectory with a strictly
+# proper Brier + clipped-log forecast term minus forced-answer and excess-call costs (forecasting/rewards.py
+# search_reward). Second round: fresh questions, sampled from
+# the adapter this run continues. dataset is a string because a str|list field cannot be a CLI override.
+# Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline <this config> -n 1
+#
+# Held by the field default, so they are not restated (the examples parse gate rejects a no-op line):
+# policy_gradient_formulation: prob_weighted
+# max_grad_norm: 1.0
+# report_to: none
+# bf16 stays on unless fp16 is set.
+# LoRA uses ModelArguments defaults: rank 16, alpha 32. init_adapter checks both against round one.
+
+# --- Model ---
+model_name_or_path: meta-models/Muse-Glimmer-30B
+model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+use_liger_kernel: false
+init_adapter: checkpoints/offline-grpo-muse-glimmer-30b-forecasting-r5-iter1
+
+# --- Dataset ---
+dataset: bobzhou0/muse-glimmer-forecasting-search-train:r5_iter2@main
+
+# --- Offline GRPO ---
+loss_type: dr_grpo
+initial_min_log_prob: -0.5
+kl_beta: 0.015
+advantage_method: centered
+drop_degenerate_groups: true
+use_chunked_grpo_logprobs: true
+polyak_ema_decay: 0.995
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+max_steps: 80
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 8.0e-6
+lr_scheduler_type: cosine
+warmup_steps: 10
+adam_beta1: 0.80
+adam_epsilon: 1.0e-5
+
+# --- Sequence lengths (the row builder drops a group whose prompt exceeds max_prompt_length) ---
+max_prompt_length: 6144
+max_completion_length: 3072
+
+# --- Output ---
+output_dir: checkpoints/offline-grpo-muse-glimmer-30b-forecasting-r5-iter2
+save_steps: 40
+save_total_limit: 6
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+
+# --- Data ---
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- LoRA ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(original_attention\.)?(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Chat template ---
+chat_template: jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja
+force_chat_template: true
+reasoning_effort_field: reasoning_effort
+tools_field: tools
+generate_eval_examples: false

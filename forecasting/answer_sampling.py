@@ -1,4 +1,5 @@
-"""G episodes per tool-history item of :mod:`forecasting.answer_rows`, sampled on a local vLLM server.
+"""G episodes per item of :mod:`forecasting.answer_rows` (a pilot question or a tool history), sampled on a local
+vLLM server from the base model or ``--adapter``.
 
 ``python -m forecasting.answer_sampling --items ITEMS --news-db ARCHIVE --out SAMPLED``. Kept apart from the row
 builder so the serving image needs none of its dataset dependencies.
@@ -27,6 +28,8 @@ def sample(args: argparse.Namespace) -> dict[str, Any]:
     news = NewsArchive(args.news_db)
     tokenizer = generate.load_tokenizer(args.model, args.revision, args.template)
     generate.render_probe(tokenizer)
+    adapter = generate.resolve_adapter(args.adapter) if args.adapter else ""
+    model = args.lora_name if adapter else args.served_model_name
     command = generate.build_serve_command(
         model=args.model,
         revision=args.revision,
@@ -36,6 +39,8 @@ def sample(args: argparse.Namespace) -> dict[str, Any]:
         max_model_len=agent.EPISODE_MODEL_LEN,
         max_num_seqs=args.max_num_seqs,
         gpu_memory_utilization=args.gpu_memory_utilization,
+        loras={args.lora_name: adapter} if adapter else None,
+        tensor_parallel_size=args.tensor_parallel_size,
     )
     sampling = agent.Sampling(
         temperature=args.temperature,
@@ -47,7 +52,7 @@ def sample(args: argparse.Namespace) -> dict[str, Any]:
     jobs = [
         {
             "key": f"{item['id']}\n{index}",
-            "model": args.served_model_name,
+            "model": model,
             "messages": item["messages"],
             "archive": search_env.build_archive(item, news),
             "seed": generate.sample_seed(item["id"], index, args.run_seed),
@@ -69,16 +74,26 @@ def sample(args: argparse.Namespace) -> dict[str, Any]:
             sampling=sampling,
         )
         seconds = time.monotonic() - started
+    # vLLM counts no reasoning tokens for this reasoning parser, so they are counted here.
+    for episode in episodes.values():
+        counts = [
+            len(tokenizer.encode(message["reasoning_content"] or "", add_special_tokens=False))
+            for message in episode["messages"]
+            if message["role"] == "assistant"
+        ]
+        episode["reasoning_tokens"] = sum(counts)
+        episode["answer_reasoning_tokens"] = counts[-1]
     sampled = []
     for item in items:
         group = [episodes.get(f"{item['id']}\n{index}") for index in range(args.completions)]
         if None not in group:
-            sampled.append({**{key: value for key, value in item.items() if key != "docs"}, "episodes": group})
+            sampled.append({**item, "episodes": group})
     if len(sampled) * 10 < len(items) * 9:
         raise RuntimeError(f"only {len(sampled)} of {len(items)} items completed:\n" + "\n".join(errors[:8]))
     generate.write_jsonl(args.out, sampled)
     stats = {
         "items": len(items),
+        "adapter": adapter,
         "sampled": len(sampled),
         "episodes": len(jobs),
         "boot_seconds": round(started - boot_started, 1),
@@ -104,7 +119,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model", default=generate.MODEL_ID)
     parser.add_argument("--revision", default=generate.MODEL_REVISION)
     parser.add_argument("--template", type=Path, default=generate.CHAT_TEMPLATE)
+    parser.add_argument("--adapter", default="")
     parser.add_argument("--served-model-name", default=generate.MODEL_ID)
+    parser.add_argument("--lora-name", default=generate.LORA_NAME)
+    parser.add_argument("--tensor-parallel-size", type=int, default=1)
     parser.add_argument("--reasoning-effort", default=prompts.REASONING_EFFORT)
     parser.add_argument("--max-generation-seconds", type=float, default=3000)
     parser.add_argument("--boot-timeout", type=float, default=1800)

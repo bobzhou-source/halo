@@ -1,8 +1,9 @@
-"""Offline BM25 search over one forecasting question's articles and, optionally, the shared CC-NEWS archive.
+"""``web_search`` and ``fetch_page`` over one forecasting question's pages and, optionally, the shared CC-NEWS
+archive, with the parameters hosted search tools take (a query, a relevance or date sort, a recent-days window, a
+result count).
 
-The caller may run search_archive and open_article for at most MAX_TOOL_TURNS
-calls. A bad tool argument returns an error string; a bad archive raises. News
-articles are read only when crawled before the question's due date.
+A bad tool argument returns an error string; a bad archive raises. With a due date, no page dated on or after it is
+searched or fetched.
 """
 
 from __future__ import annotations
@@ -12,17 +13,21 @@ import json
 import math
 import re
 from collections import Counter
+from datetime import date, timedelta
 
 from forecasting.news_archive import NEWS_ID_PREFIX, NewsArchive, query_terms
 
 MAX_TOOL_TURNS = 4
 SNIPPET_CHARS = 200
 ARTICLE_CHARS = 2800
-MAX_TOP_K = 5
+MAX_RESULTS = 8
+DEFAULT_RESULTS = 5
+SORTS = ("relevance", "date")
+# Ten years: wider than any archive, and inside what a date can subtract.
+MAX_DAYS_BACK = 3650
 
 _BM25_K1 = 1.2
 _BM25_B = 0.75
-_DEFAULT_TOP_K = 3
 _CLIP_MARKER = "\n[\u2026 clipped]"
 _DOC_FIELDS = ("doc_id", "title", "published_date", "text")
 
@@ -88,24 +93,36 @@ TOOLS: list[dict] = [
     {
         "type": "function",
         "function": {
-            "name": "search_archive",
+            "name": "web_search",
             "description": (
-                "Searches this question's archive of news articles published before the forecast date; "
-                "returns doc ids, titles, dates and short snippets."
+                "Searches the web for pages published before the forecast date; returns each result's doc id, "
+                "date, title, a short snippet and its URL."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Search words to match against the archived articles.",
+                        "description": "Search words.",
                     },
-                    "top_k": {
-                        "type": "integer",
-                        "description": "How many articles to return (default 3, from 1 to 5).",
-                        "default": _DEFAULT_TOP_K,
+                    "sort": {
+                        "type": "string",
+                        "enum": list(SORTS),
+                        "description": "relevance (default): best match first. date: newest first.",
+                        "default": SORTS[0],
+                    },
+                    "days_back": {
+                        "type": ["integer", "null"],
+                        "description": "Only pages published in this many days before the forecast date.",
+                        "default": None,
                         "minimum": 1,
-                        "maximum": MAX_TOP_K,
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": f"How many results to return (default {DEFAULT_RESULTS}, at most {MAX_RESULTS}).",
+                        "default": DEFAULT_RESULTS,
+                        "minimum": 1,
+                        "maximum": MAX_RESULTS,
                     },
                 },
                 "required": ["query"],
@@ -116,14 +133,14 @@ TOOLS: list[dict] = [
     {
         "type": "function",
         "function": {
-            "name": "open_article",
-            "description": "Returns the text of one archived article (clipped to about 1,200 tokens).",
+            "name": "fetch_page",
+            "description": "Returns the text of one page (clipped to about 700 tokens).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "doc_id": {
                         "type": "string",
-                        "description": "Doc id returned by search_archive.",
+                        "description": "Doc id returned by web_search.",
                     },
                 },
                 "required": ["doc_id"],
@@ -138,12 +155,12 @@ def _tokenize(text: str) -> list[str]:
     return [token for token in _TOKEN.findall(text.lower()) if token not in STOPWORDS]
 
 
-def _coerce_top_k(top_k: object) -> int:
+def _coerce_max_results(max_results: object) -> int:
     try:
-        parsed = int(top_k)
+        parsed = int(max_results)
     except (TypeError, ValueError):
-        return _DEFAULT_TOP_K
-    return min(max(parsed, 1), MAX_TOP_K)
+        return DEFAULT_RESULTS
+    return min(max(parsed, 1), MAX_RESULTS)
 
 
 def _normalize_doc_id(doc_id: str) -> str:
@@ -234,12 +251,12 @@ def _title_key(title: str) -> str:
 
 
 class SearchArchive:
-    """BM25 index over one question's articles, merged with the shared news archive's articles crawled before
-    ``before`` when ``news`` is given."""
+    """BM25 index over one question's pages, merged with the shared news archive when ``news`` is given. With
+    ``before``, the question's due date, only pages dated strictly before it are indexed or read."""
 
     def __init__(self, docs: list[dict], news: NewsArchive | None = None, before: str | None = None) -> None:
-        """Index docs. Raise ValueError on a duplicate doc_id or a missing field, or on ``news`` without
-        ``before``."""
+        """Index docs, leaving out any not dated before ``before``. Raise ValueError on a duplicate doc_id or a
+        missing field, or on ``news`` without ``before``."""
         if news is not None and not before:
             raise ValueError("a news archive needs the question's due date as before")
         self._news = news
@@ -265,6 +282,9 @@ class SearchArchive:
             for field, value in (("title", title), ("published_date", published), ("text", text)):
                 if not isinstance(value, str):
                     raise ValueError(f"{field} must be a string")
+            if before and not published < before:
+                by_id[doc_id] = -1
+                continue
             title_tokens = _tokenize(title)
             # A title token is stored twice so it outweighs one body hit of the same term.
             tokens = title_tokens + title_tokens + _tokenize(text)
@@ -293,32 +313,52 @@ class SearchArchive:
         self._lengths = lengths
         self._idf = idf
         self._avgdl = total_length / n_docs if n_docs else 0.0
-        self._by_id = by_id
+        self._by_id = {doc_id: index for doc_id, index in by_id.items() if index >= 0}
 
-    def search(self, query: str, top_k: int = _DEFAULT_TOP_K) -> list[dict]:
-        """Return matching articles best first, each with a short snippet: the question's own articles and the
-        news archive's taken in turn, a repeated URL or title dropped."""
+    def search(
+        self,
+        query: str,
+        max_results: int = DEFAULT_RESULTS,
+        *,
+        sort: str = SORTS[0],
+        days_back: int | None = None,
+    ) -> list[dict]:
+        """Return matching pages, each with a short snippet, a repeated URL or title dropped. ``relevance`` takes
+        the question's own pages and the news archive's in turn, best first; ``date`` orders both newest first.
+        ``days_back`` keeps pages dated in that many days before the due date, which the archive must then have."""
         if not isinstance(query, str):
             raise TypeError("query must be a string")
-        limit = _coerce_top_k(top_k)
-        own = self._search_own(query, limit)
-        if self._news is None:
-            return [_hit(doc, _tokenize(query)) for doc in own]
-        news = self._news.search(query_terms(query, STOPWORDS), self._before, limit)
+        if sort not in SORTS:
+            raise ValueError(f"sort must be one of {SORTS}, got {sort!r}")
+        since = ""
+        if days_back is not None:
+            if not self._before:
+                raise ValueError("days_back needs the question's due date as before")
+            since = (date.fromisoformat(self._before) - timedelta(days=days_back)).isoformat()
+        limit = _coerce_max_results(max_results)
+        newest = sort == "date"
+        own = self._search_own(query, limit, since, newest)
+        news = []
+        if self._news is not None:
+            news = self._news.search(query_terms(query, STOPWORDS), self._before, limit, since=since, newest=newest)
+        if newest:
+            # The sort is stable, so on one day the question's own pages stay ahead of the news archive's.
+            candidates = sorted([*own, *news], key=lambda doc: doc["published_date"], reverse=True)
+        else:
+            candidates = [doc for pair in itertools.zip_longest(own, news) for doc in pair if doc is not None]
         merged: list[dict] = []
         seen: set[str] = set()
-        for pair in itertools.zip_longest(own, news):
-            for doc in pair:
-                if doc is None or len(merged) == limit:
-                    continue
-                keys = {_title_key(doc["title"])} | ({doc["url"]} if doc["url"] else set())
-                if keys & seen:
-                    continue
-                seen |= keys
-                merged.append(_hit(doc, _tokenize(query)))
+        for doc in candidates:
+            keys = {_title_key(doc["title"])} | ({doc["url"]} if doc["url"] else set())
+            if keys & seen:
+                continue
+            seen |= keys
+            merged.append(_hit(doc, _tokenize(query)))
+            if len(merged) == limit:
+                break
         return merged
 
-    def _search_own(self, query: str, limit: int) -> list[dict]:
+    def _search_own(self, query: str, limit: int, since: str, newest: bool) -> list[dict]:
         query_tokens = _tokenize(query)
         ranked: list[tuple[float, int]] = []
         if query_tokens:
@@ -335,14 +375,17 @@ class SearchArchive:
                     if freq == 0:
                         continue
                     score += self._idf[term] * (freq * (k1 + 1.0)) / (freq + length_norm)
-                if score > 0.0:
+                if score > 0.0 and self._docs[index]["published_date"] >= since:
                     ranked.append((score, index))
-            ranked.sort(key=lambda item: (-item[0], item[1]))
+            if newest:
+                ranked.sort(key=lambda item: self._docs[item[1]]["published_date"], reverse=True)
+            else:
+                ranked.sort(key=lambda item: (-item[0], item[1]))
         return [self._docs[index] for _, index in ranked[:limit]]
 
     def open(self, doc_id: str) -> dict | None:
-        """Return one clipped article, or None when the doc id is unknown (a news article crawled on or after the
-        due date is unknown)."""
+        """Return one clipped page, or None when the doc id is unknown (a page dated on or after the due date is
+        unknown)."""
         if not isinstance(doc_id, str):
             raise TypeError("doc_id must be a string")
         normalized = _normalize_doc_id(doc_id)
@@ -369,17 +412,18 @@ def _hit(doc: dict, query_tokens: list[str]) -> dict:
         "doc_id": doc["doc_id"],
         "title": doc["title"],
         "published_date": doc["published_date"],
+        "url": doc["url"],
         "snippet": _snippet(doc["text"], query_tokens),
     }
 
 
 def _format_search(query: str, hits: list[dict]) -> str:
     if not hits:
-        return f'No archived article matched "{query}".'
-    lines = [
-        f"{rank}. [{hit['doc_id']}] {hit['published_date']} | {hit['title']}\n   {hit['snippet']}"
-        for rank, hit in enumerate(hits, start=1)
-    ]
+        return f'No page matched "{query}".'
+    lines = []
+    for hit in hits:
+        line = f"[{hit['doc_id']}] {hit['published_date']} | {hit['title']} \u2014 {hit['snippet']}"
+        lines.append(f"{line}\n   {hit['url']}" if hit["url"] else line)
     return "\n".join(lines)
 
 
@@ -394,8 +438,15 @@ def _run_search(archive: SearchArchive, arguments: object) -> str:
     query, problem = _required_text(parsed, "query")
     if query is None:
         return problem or 'Error: missing required argument "query".'
-    top_k = parsed.get("top_k", _DEFAULT_TOP_K)
-    return _format_search(query, archive.search(query, top_k))
+    sort = parsed.get("sort") or SORTS[0]
+    if sort not in SORTS:
+        return f'Error: argument "sort" must be one of {", ".join(SORTS)}.'
+    days_back = parsed.get("days_back")
+    if days_back is not None and (isinstance(days_back, bool) or not isinstance(days_back, int) or days_back < 1):
+        return 'Error: argument "days_back" must be a positive integer or null.'
+    days_back = None if days_back is None else min(days_back, MAX_DAYS_BACK)
+    hits = archive.search(query, parsed.get("max_results", DEFAULT_RESULTS), sort=sort, days_back=days_back)
+    return _format_search(query, hits)
 
 
 def _run_open(archive: SearchArchive, arguments: object) -> str:
@@ -409,14 +460,14 @@ def _run_open(archive: SearchArchive, arguments: object) -> str:
         return 'Error: empty required argument "doc_id".'
     article = archive.open(doc_id)
     if article is None:
-        return f'Unknown doc_id "{_normalize_doc_id(doc_id)}". Use a doc_id returned by search_archive.'
+        return f'Unknown doc_id "{_normalize_doc_id(doc_id)}". Use a doc_id returned by web_search.'
     return _format_article(article)
 
 
 def run_tool(archive: SearchArchive, name: str, arguments: dict | str | None) -> str:
     """Return the tool message for one model call."""
-    if name == "search_archive":
+    if name == "web_search":
         return _run_search(archive, arguments)
-    if name == "open_article":
+    if name == "fetch_page":
         return _run_open(archive, arguments)
     return f'Error: unknown tool "{name}".'

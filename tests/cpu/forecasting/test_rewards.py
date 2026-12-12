@@ -279,6 +279,26 @@ def test_evidence_mix_refuses_a_share_it_cannot_reach():
         evidence_mix(rollouts, 0.5, seed=0)
 
 
+@pytest.mark.parametrize(
+    ("probability", "label", "clipped"),
+    [(0.6, 1, 0.6), (0.6, 0, 0.4), (0.001, 1, 0.02), (0.999, 1, 0.98), (0.999, 0, 0.02)],
+)
+def test_search_reward_uses_brier_and_a_clipped_log_of_the_true_outcome(probability, label, clipped):
+    assert search_reward(probability, label, forced=False, total_calls=0) == pytest.approx(
+        -((probability - label) ** 2) + 0.25 * math.log(clipped)
+    )
+
+
+def test_search_reward_has_four_free_calls_and_charges_for_forcing():
+    baseline = search_reward(0.7, 1, forced=False, total_calls=0)
+    assert search_reward(0.7, 1, forced=False, total_calls=4) == baseline
+    assert search_reward(0.7, 1, forced=False, total_calls=5) == pytest.approx(baseline - 0.03)
+    assert search_reward(0.7, 1, forced=False, total_calls=6) == pytest.approx(baseline - 0.06)
+    assert search_reward(0.7, 1, forced=True, total_calls=6) == pytest.approx(baseline - 0.06 - 0.15)
+    assert search_reward(None, 1, forced=False, total_calls=4) == -2.0
+    assert search_reward(None, 0, forced=True, total_calls=6) == pytest.approx(-2.0 - 0.06 - 0.15)
+
+
 @pytest.mark.parametrize(("forced", "total_calls"), [(False, 0), (False, 3), (True, 2), (True, 8)])
 def test_the_search_reward_is_strictly_proper_and_ranks_malformed_last(forced, total_calls):
     grid = np.round(np.linspace(0.0, 1.0, 1001), 3)

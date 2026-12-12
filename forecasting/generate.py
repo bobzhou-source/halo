@@ -37,7 +37,7 @@ MODEL_ID = "meta-models/Muse-Glimmer-30B"
 MODEL_REVISION = "1297fd7dfeac4598948a5d15886968435c81c2b7"
 CHAT_TEMPLATE = REPO_ROOT / "jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja"
 LORA_NAME = "forecast"
-DEFAULT_MAX_TOKENS = 2048
+DEFAULT_MAX_TOKENS = 3072
 DEFAULT_TEMPERATURE = 0.7
 DEFAULT_TOP_P = 1.0
 DEFAULT_COMPLETIONS = 8
@@ -194,6 +194,7 @@ def build_serve_command(
     max_num_seqs: int,
     gpu_memory_utilization: float,
     loras: Mapping[str, str] | None = None,
+    tensor_parallel_size: int = 1,
 ) -> list[str]:
     """``vllm serve`` argv, serving each ``loras`` adapter path under its name. The reasoning parser is what splits
     ``reasoning_content`` from ``content``."""
@@ -228,6 +229,8 @@ def build_serve_command(
         "--max-model-len",
         str(max_model_len),
     ]
+    if tensor_parallel_size > 1:
+        command.extend(["--tensor-parallel-size", str(tensor_parallel_size)])
     if loras:
         command.extend(["--enable-lora", "--max-lora-rank", "64", "--max-loras", str(len(loras)), "--lora-modules"])
         command.extend(f"{name}={path}" for name, path in loras.items())
@@ -236,8 +239,9 @@ def build_serve_command(
 
 def assert_reasoning_template(rendered: str) -> None:
     """The probe render states the effort, states no date, and stops on the assistant turn."""
-    if "Reasoning strength: medium." not in rendered:
-        raise RuntimeError("chat template did not render 'Reasoning strength: medium.'")
+    stated = f"Reasoning strength: {prompts.REASONING_EFFORT}."
+    if stated not in rendered:
+        raise RuntimeError(f"chat template did not render {stated!r}")
     if "Current date:" in rendered:
         raise RuntimeError("chat template rendered a current date without current_date being passed")
     if not rendered.rstrip().endswith("<|start|>assistant"):
@@ -245,12 +249,12 @@ def assert_reasoning_template(rendered: str) -> None:
 
 
 def render_probe(tokenizer: Any) -> str:
-    """Render a fixed user turn at reasoning_effort medium and check the three template invariants."""
+    """Render a fixed user turn at the run's reasoning effort and check the three template invariants."""
     rendered = tokenizer.apply_chat_template(
         [{"role": "user", "content": "Will it rain?"}],
         tokenize=False,
         add_generation_prompt=True,
-        reasoning_effort="medium",
+        reasoning_effort=prompts.REASONING_EFFORT,
     )
     if not isinstance(rendered, str):
         raise TypeError(f"chat template render returned {type(rendered).__name__}, expected a string")

@@ -6,29 +6,30 @@ The forecast date is written in the user text. Train and eval both call
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date
 
-REASONING_EFFORT = "medium"
+REASONING_EFFORT = "high"
 EVIDENCE_HEADER = "Evidence published before this date:"
+# Share of training questions that get one of the paraphrases; the rest get the eval prompt.
+PARAPHRASE_SHARE = 0.6
 
 _SYSTEM = (
     "You are a careful probabilistic forecaster. Give the probability that the "
     "question resolves YES, using only information available on the stated date. "
     "Do not use hindsight or anything that would have been learned after that date. "
     "Stay calibrated: when you say 0.70, events like this should happen about 70 percent "
-    "of the time. Reason briefly, then stop."
+    "of the time."
 )
 
 _SEARCH_SYSTEM = (
-    f"{_SYSTEM.removesuffix(' Reason briefly, then stop.')} "
-    "You can look things up in an archive of news articles published before the stated date: "
-    "search_archive finds articles and open_article reads one. Look up only what would change your "
-    "forecast; one or two lookups are usually enough. Reason briefly, then stop."
+    f"{_SYSTEM} You can research the question on the web as it stood before the stated date: web_search finds "
+    "pages, by relevance or newest first and optionally within a recent window, and fetch_page reads one in full."
 )
 # Sent as a user turn once the tool budget is spent, with tool_choice "none".
 FINAL_NUDGE = (
-    "No more tool calls are available; do not call a tool. Write the Prior, Evidence and Update lines, then your "
-    "final forecast as <answer>P</answer>."
+    "No more tool calls are available; do not call a tool. Give your final forecast now, ending with "
+    "<answer>P</answer>."
 )
 _ANSWER_INSTRUCTION = (
     "End your answer with <answer>P</answer>. P is a decimal probability in [0, 1] that the question resolves YES."
@@ -77,17 +78,26 @@ def _question_blocks(row: dict) -> list[str]:
     return blocks
 
 
-def build_search_messages(row: dict, max_tool_turns: int) -> list[dict]:
-    """System and user messages for one row answered with the archive tools, asking for the prior, the evidence and
-    the update before the answer."""
-    blocks = _question_blocks(row)
-    blocks.append(
-        f"The archive holds news articles published before {row['forecast_due_date']}. "
-        f"You have at most {max_tool_turns} rounds of tool calls."
+def training_variant(item_id: str) -> int | None:
+    """The paraphrase a training question is asked in, fixed by its id: an index into the paraphrases for
+    :data:`PARAPHRASE_SHARE` of the ids, ``None`` (the eval prompt) for the rest."""
+    digest = hashlib.sha256(f"paraphrase\n{item_id}".encode()).digest()
+    if int.from_bytes(digest[:8], "big") / 2**64 >= PARAPHRASE_SHARE:
+        return None
+    return digest[8] % len(_PARAPHRASES)
+
+
+def build_search_messages(row: dict, max_tool_turns: int, variant: int | None = None) -> list[dict]:
+    """System and user messages for one row answered with the search tools, asking only for a final
+    ``<answer>P</answer>``. ``variant`` picks a training paraphrase; ``None`` is the eval prompt."""
+    system, note, instruction = (
+        (_SEARCH_SYSTEM, _BUDGET_NOTE, _ANSWER_INSTRUCTION) if variant is None else _PARAPHRASES[variant]
     )
-    blocks.append(_REVISION_INSTRUCTION)
+    blocks = _question_blocks(row)
+    blocks.append(note.format(due=row["forecast_due_date"], turns=max_tool_turns))
+    blocks.append(instruction)
     return [
-        {"role": "system", "content": _SEARCH_SYSTEM},
+        {"role": "system", "content": system},
         {"role": "user", "content": "\n\n".join(blocks)},
     ]
 

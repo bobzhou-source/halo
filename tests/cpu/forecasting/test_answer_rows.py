@@ -1,275 +1,239 @@
-"""CPU tests for the answer-rich rows: tool histories, rewards, kept groups and the audit gates."""
+"""CPU tests for on-policy answer rows and their pre-training audit."""
 
-import json
-import re
+from collections import Counter
 
 import pytest
 
 from forecasting import agent, answer_rows, prompts, rewards, search_env
 
-_DOCS = [
-    {
-        "doc_id": f"D{index}",
-        "title": f"Senate vote news {index}",
-        "published_date": f"2026-01-0{index}",
-        "text": "The Senate vote on the budget bill is set for next week.",
+_DUE = "2026-02-01"
+_DATED_HIT = "[N1] 2026-01-31 | Senate hearing — The bill advances."
+
+
+def _row(item_id, label, source="kalshi"):
+    return {
+        "id": item_id,
+        "label": label,
+        "source": source,
+        "question": "Will the Senate pass the budget bill?",
+        "forecast_due_date": _DUE,
+        "resolution_date": "2026-02-03",
     }
-    for index in range(1, 6)
-]
 
 
-def _row(item_id, due="2026-02-01"):
-    return {"id": item_id, "question": "Will the Senate pass the budget bill?", "forecast_due_date": due}
-
-
-def _episode(content, tool_calls=0, forced=False, reasoning="r", prompt_tokens=100):
-    messages = [{"role": "assistant", "content": content, "reasoning_content": reasoning}]
-    if tool_calls:
-        messages[0:0] = [{"role": "assistant", "content": "", "tool_calls": [{"id": "call_4"}]}]
+def _episode(content, *, search_turns=(), forced=False, prompt_tokens=100, answer_reasoning_tokens=300):
+    messages = []
+    calls = 0
+    for outputs in search_turns:
+        tool_calls = []
+        replies = []
+        for output in outputs:
+            calls += 1
+            call_id = f"call-{calls}"
+            tool_calls.append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": "web_search", "arguments": '{"query": "budget bill"}'},
+                }
+            )
+            replies.append({"role": "tool", "tool_call_id": call_id, "name": "web_search", "content": output})
+        messages.append(
+            {"role": "assistant", "content": "", "reasoning_content": "Look it up.", "tool_calls": tool_calls}
+        )
+        messages.extend(replies)
     if forced:
-        messages.insert(-1 if tool_calls else 0, {"role": "user", "content": prompts.FINAL_NUDGE})
+        messages.append({"role": "user", "content": prompts.FINAL_NUDGE})
+    reasoning = "The vote count supports this probability."
+    messages.append({"role": "assistant", "content": content, "reasoning_content": reasoning})
     return {
         "content": content,
-        "tool_calls": tool_calls,
+        "reasoning_content": reasoning,
+        "reasoning_tokens": 100 * len(search_turns) + answer_reasoning_tokens,
+        "answer_reasoning_tokens": answer_reasoning_tokens,
+        "tool_calls": calls,
         "forced": forced,
         "turns": [{"prompt_tokens": prompt_tokens}],
         "messages": messages,
     }
 
 
-def _item(kind, episodes, label=1, calls=3, item_id=None, source="kalshi"):
-    item_id = item_id or kind
+def _item(item_id, label, episodes, *, source="kalshi", kind="voluntary", calls=3):
     return {
-        **_row(item_id),
-        "label": label,
-        "source": source,
+        **_row(item_id, label, source),
         "kind": kind,
         "calls": calls,
-        "messages": [{"role": "user", "content": item_id}],
+        "pilot_reasoning_tokens": 450,
+        "messages": [{"role": "user", "content": item_id}, {"role": "tool", "content": _DATED_HIT}],
         "episodes": episodes,
-        "thin": False,
-        "resolution_date": "2026-02-03",
     }
 
 
-def test_prefix_opens_only_ids_the_search_returned_and_matches_the_tool_schema():
-    archive = search_env.SearchArchive(_DOCS)
-    ids = [f"q{index}" for index in range(60)]
-    prefixes = [answer_rows.tool_prefix(_row(item_id), archive) for item_id in ids]
-    full = [prefix for prefix in prefixes if not prefix["thin"]]
-    assert full and len(full) < len(prefixes)
-    for prefix in full:
-        listed = set(re.findall(r"^\d+\. \[(\w+)\]", prefix["messages"][1]["content"], re.MULTILINE))
-        opened = [json.loads(call["function"]["arguments"])["doc_id"] for call in prefix["messages"][2]["tool_calls"]]
-        assert set(opened) <= listed and len(opened) == prefix["opened"] in (2, 3)
-        replies = [message for message in prefix["messages"] if message["role"] == "tool"]
-        calls = [
-            call for message in prefix["messages"] if message["role"] == "assistant" for call in message["tool_calls"]
-        ]
-        assert [reply["tool_call_id"] for reply in replies] == [call["id"] for call in calls]
-        assert prefix["calls"] == len(calls)
-    assert all(len(prefix["messages"]) == 2 for prefix in prefixes if prefix["thin"])
+def _source_labels(items):
+    return Counter((item["source"], item["label"]) for item in items)
 
 
-def test_prospective_mix_budgets_and_prompts():
+def test_select_cohort_is_balanced_per_source_and_stable_under_reordering_and_exclusion():
     rows = [
-        {**_row(f"q{index}"), "docs": _DOCS if index < 20 else [], "source": "polymarket", "label": index % 2}
-        for index in range(25)
+        _row(f"{source}-{label}-{index}", label, source)
+        for source, label in [("a", 0), ("a", 1), ("b", 0), ("b", 1)]
+        for index in range(6)
     ]
-    items = answer_rows.build_items(rows, None)
-    voluntary_ids = {item["id"] for item in items if item["kind"] == "voluntary"}
-    assert len(voluntary_ids) == 5
-    assert voluntary_ids == {
-        item["id"] for item in answer_rows.build_items(rows[::-1], None) if item["kind"] == "voluntary"
-    }
-    for row, item in zip(rows, items, strict=True):
-        assert item["source"] == "polymarket"
-        assert item["messages"][:2] == prompts.build_search_messages(row, search_env.MAX_TOOL_TURNS)
-        if item["kind"] == "voluntary":
-            assert item["opened"] >= 2
-            assert item["budget"] == {"tool_turns": 1, "calls": agent.MAX_CALLS - item["calls"]}
-        else:
-            assert item["budget"] == {"tool_turns": 0, "calls": 0}
-    with pytest.raises(ValueError, match="20% voluntary mix"):
-        answer_rows.build_items(rows[-5:], None)
+    chosen = answer_rows.select_cohort(rows, 10, set(), "pilot")
+    excluded = {chosen[0]["id"], chosen[-1]["id"]}
+    revised = answer_rows.select_cohort(rows, 10, excluded, "pilot")
+    assert revised == answer_rows.select_cohort(rows[::-1], 10, excluded, "pilot")
+    assert _source_labels(revised) == {("a", 0): 3, ("a", 1): 3, ("b", 0): 2, ("b", 1): 2}
+    revised_ids = {row["id"] for row in revised}
+    assert len(revised_ids) == 10 and not revised_ids & excluded
+    assert {row["id"] for row in chosen} - excluded <= revised_ids
 
 
-def test_forced_rewards_carry_no_forced_or_call_cost_and_voluntary_rewards_do():
-    forced = _item("forced", [_episode("<answer>0.8</answer>", forced=True)], calls=4)
-    assert answer_rows.item_rewards(forced, 1) == [rewards.search_reward(0.8, 1, forced=False, total_calls=0)]
-    voluntary = _item(
-        "voluntary", [_episode("<answer>0.8</answer>"), _episode("<answer>0.8</answer>", tool_calls=2, forced=True)]
+def test_answer_items_cut_after_the_last_dated_history_and_preserve_remaining_budget():
+    content = "<answer>0.7</answer>"
+    empty = 'No page matched "budget bill".'
+    pilots = answer_rows.pilot_items(
+        [_row(name, label) for name, label in [("forced", 1), ("voluntary", 0), ("empty", 1), ("no-call", 0)]]
     )
-    stop, search_on = answer_rows.item_rewards(voluntary, 1)
-    assert stop == rewards.search_reward(0.8, 1, forced=False, total_calls=3)
-    assert search_on == pytest.approx(stop - 0.15 - 2 * 0.03)
+    episodes = [
+        _episode(content, search_turns=((_DATED_HIT,),) * search_env.MAX_TOOL_TURNS, forced=True),
+        _episode(content, search_turns=((_DATED_HIT, empty), (empty,))),
+        _episode(content, search_turns=((empty,),)),
+        _episode(content),
+    ]
+    for pilot, episode in zip(pilots, episodes, strict=True):
+        pilot["episodes"] = [episode]
+    forced, voluntary = answer_rows.answer_items(pilots)
+    assert (forced["id"], forced["kind"], forced["calls"]) == ("forced", "forced", 4)
+    assert forced["budget"] == {"tool_turns": 0, "calls": 0}
+    assert forced["messages"] == pilots[0]["messages"] + episodes[0]["messages"][:-2]
+    assert (voluntary["id"], voluntary["kind"], voluntary["calls"]) == ("voluntary", "voluntary", 3)
+    assert voluntary["budget"] == {"tool_turns": search_env.MAX_TOOL_TURNS - 2, "calls": agent.MAX_CALLS - 3}
+    assert voluntary["messages"] == pilots[1]["messages"] + episodes[1]["messages"][:-1]
+    assert voluntary["messages"][-1]["content"] == empty
+    assert voluntary["pilot_reasoning_tokens"] == 500
 
 
-def test_voluntary_group_that_never_answers_is_left_out_of_both_grpo_arms():
+def test_kept_items_balance_each_source_after_filtering_long_and_all_search_groups():
+    direct = _episode("<answer>0.6</answer>", prompt_tokens=100)
+    long = _episode("<answer>0.2</answer>", prompt_tokens=101)
+    search = _episode("<answer>0.5</answer>", search_turns=((_DATED_HIT,),))
     items = [
-        _item("forced", [_episode("<answer>0.6</answer>", forced=True)] * 2, label=1),
-        _item("voluntary", [_episode("<answer>0.3</answer>", tool_calls=1, forced=True)] * 2, label=0),
-        _item("voluntary", [_episode("<answer>0.3</answer>"), _episode("x", tool_calls=1, forced=True)], label=0),
+        _item("yes-a1", 1, [direct], source="a"),
+        _item("yes-a2", 1, [direct], source="a"),
+        _item("no-a", 0, [direct], source="a"),
+        _item("long-a", 0, [long], source="a"),
+        _item("yes-b", 1, [search, direct], source="b"),
+        _item("no-b1", 0, [direct], source="b"),
+        _item("no-b2", 0, [direct], source="b"),
+        _item("search-b", 1, [search], source="b"),
+    ]
+    kept = answer_rows.kept_items(items, max_prompt_tokens=100)
+    ids = {item["id"] for item in kept}
+    assert _source_labels(kept) == {("a", 0): 1, ("a", 1): 1, ("b", 0): 1, ("b", 1): 1}
+    assert {"no-a", "yes-b"} <= ids
+    assert not {"long-a", "search-b"} & ids
+    assert answer_rows.kept_items(items[::-1], max_prompt_tokens=100) == kept[::-1]
+
+
+def test_training_rows_permute_only_outcomes_and_keep_the_first_assistant_turn():
+    forced = [_episode(f"<answer>{p}</answer>", forced=True) for p in (0.8, 0.2)]
+    direct = _episode("<answer>0.8</answer>")
+    continued = _episode("<answer>0.2</answer>", search_turns=((_DATED_HIT, _DATED_HIT),), forced=True)
+    items = [
+        _item("yes", 1, forced, kind="forced", calls=4),
+        _item("no", 0, [direct, continued], calls=3),
     ]
     main = answer_rows.training_rows(items)
-    assert len(main) == len(answer_rows.training_rows(items, 0)) == 2
-    assert main[0]["prompt"][-1] == {"role": "user", "content": prompts.FINAL_NUDGE}
-    assert main[1]["prompt"] == items[-1]["messages"]
-    assert "tool_calls" in main[1]["completions"][1][0]
-
-
-def test_sft_balances_each_source_prefers_voluntary_and_uses_the_best_valid_immediate_answer():
-    items = [
-        _item(
-            "voluntary",
-            [
-                _episode("<answer>0.96</answer>", tool_calls=1, forced=True),
-                _episode("<answer>0.95</answer>", reasoning=" "),
-                _episode("<answer>0.60</answer>"),
-                _episode("<answer>0.75</answer>"),
-                _episode("<answer>0.02</answer>"),
-                _episode("Prior: 0.7"),
-            ],
-            item_id="a-yes-auto",
-        ),
-        _item("forced", [_episode("<answer>0.95</answer>", forced=True)], item_id="a-yes-forced"),
-        _item("forced", [_episode("<answer>0.20</answer>", forced=True)], label=0, item_id="a-no"),
-        _item("forced", [_episode("<answer>0.85</answer>", forced=True)], source="manifold", item_id="b-yes"),
-        _item("forced", [_episode("<answer>0.20</answer>", forced=True)], label=0, source="manifold", item_id="b-no"),
-        _item(
-            "forced",
-            [_episode("<answer>0.30</answer>", forced=True)],
-            label=0,
-            source="manifold",
-            item_id="b-no-later",
-        ),
-        _item(
-            "forced", [_episode("<answer>0.10</answer>", forced=True)], label=0, source="polymarket", item_id="c-no"
-        ),
+    shuffled = answer_rows.training_rows(items, shuffle_outcomes_seed=1)
+    assert [row["prompt"] for row in main] == [
+        [*items[0]["messages"], {"role": "user", "content": prompts.FINAL_NUDGE}],
+        items[1]["messages"],
     ]
-    messages = {row["messages"][0]["content"]: row["messages"][1:] for row in answer_rows.sft_rows(items)}
-    assert set(messages) == {"a-yes-auto", "a-no", "b-yes", "b-no"}
-    assert messages["a-yes-auto"] == [
-        {"role": "assistant", "content": "<answer>0.75</answer>", "reasoning_content": "r"}
-    ]
-    assert messages["a-no"][0] == {"role": "user", "content": prompts.FINAL_NUDGE}
+    assert main[0]["completions"] == [[episode["messages"][-1]] for episode in forced]
+    assert main[1]["completions"] == [[direct["messages"][0]], [continued["messages"][0]]]
+    for rows, labels in [(main, (1, 0)), (shuffled, (0, 1))]:
+        assert rows[0]["rewards"] == [
+            rewards.search_reward(p, labels[0], forced=True, total_calls=4) for p in (0.8, 0.2)
+        ]
+        assert rows[1]["rewards"] == [
+            rewards.search_reward(0.8, labels[1], forced=False, total_calls=3),
+            rewards.search_reward(0.2, labels[1], forced=True, total_calls=5),
+        ]
+    assert [{**row, "rewards": permuted["rewards"]} for row, permuted in zip(main, shuffled, strict=True)] == shuffled
 
 
-def _audit(items, train=None, max_prompt_tokens=0):
-    dev = [{**_row("dev"), "resolution_date": "2026-03-01"}]
+def test_leaked_dates_checks_both_formats_in_the_prefix_and_continuations():
+    search = {"role": "tool", "content": f"{_DATED_HIT}\n[N2] {_DUE} | Outcome — It passed."}
+    fetch = {"role": "tool", "content": "[N3] Outcome\nPublished: 2026-02-02\n\nIt passed."}
+    clean = {**_row("clean", 0), "messages": [{"role": "tool", "content": _DATED_HIT}]}
+    search_leak = {**clean, "id": "search-leak", "messages": [search]}
+    fetch_leak = {**clean, "id": "fetch-leak", "episodes": [{"messages": [fetch]}]}
+    quoted = {**clean, "id": "quoted", "messages": [{**fetch, "role": "assistant"}]}
+    assert answer_rows.leaked_dates([clean, search_leak, fetch_leak, quoted]) == ["search-leak", "fetch-leak"]
+
+
+def _audit(items, *, train=None, max_prompt_tokens=0):
+    dev = [{**_row("dev", 0), "resolution_date": "2026-03-01"}]
     fresh = [{"id": "fresh", "question": "Will the polar bear find a partner?", "resolution_date": "2026-04-01"}]
-    return answer_rows.audit(
-        items,
-        answer_rows.training_rows(items, max_prompt_tokens=max_prompt_tokens),
-        items if train is None else train,
-        dev,
-        fresh,
-        0.5,
-        max_prompt_tokens,
-    )
+    rows = answer_rows.training_rows(items, max_prompt_tokens=max_prompt_tokens)
+    return answer_rows.audit(items, rows, items if train is None else train, dev, fresh, 0.5, max_prompt_tokens)
 
 
-@pytest.mark.parametrize(("blank", "fails"), [(0, False), (1, True)])
-def test_audit_reasoning_must_strictly_exceed_ninety_five_percent(blank, fails):
-    items = [
-        _item(
-            "forced",
-            [_episode("<answer>0.02</answer>", reasoning=" " if index < blank else "r")],
-            label=index % 2,
-            item_id=f"item-{index}",
-        )
-        for index in range(20)
+def test_audit_reports_low_answer_rate_short_reasoning_and_future_pages():
+    good = _episode("<answer>0.8</answer>")
+    clean = [_item("yes", 1, [good]), _item("no", 0, [good])]
+    assert _audit(clean)["failures"] == []
+    short = _episode("<answer>0.8</answer>", answer_reasoning_tokens=100)
+    malformed = _episode("I cannot forecast.", answer_reasoning_tokens=100)
+    late = f"[N2] {_DUE} | Result — The bill passed."
+    searched = _episode("<answer>0.3</answer>", search_turns=((late,),), answer_reasoning_tokens=900)
+    report = _audit([_item("yes", 1, [short]), _item("no", 0, [malformed, searched])])
+    assert report["answer_rate"] == pytest.approx(1 / 3)
+    assert report["reasoning_tokens_mean"] == 100
+    assert report["leaked_histories"] == ["no"]
+    assert report["failures"] == [
+        "answer_rate=0.3333 below 0.85",
+        "reasoning_tokens_mean=100 below 250",
+        "1 histories show a page dated on or after the due date",
     ]
-    report = _audit(items)
-    assert report["reasoning_rate"] == (20 - blank) / 20
-    assert any(failure.startswith("reasoning_rate=") for failure in report["failures"]) == fails
 
 
-def test_audit_detects_source_skew_after_prompt_filtering_despite_balanced_totals():
+def test_audit_refuses_a_source_that_loses_one_label_to_prompt_filtering():
+    good = _episode("<answer>0.8</answer>")
+    long = _episode("<answer>0.8</answer>", prompt_tokens=101)
     items = [
-        _item(
-            "forced",
-            [_episode("<answer>0.02</answer>", prompt_tokens=tokens)],
-            label=label,
-            item_id=f"{source}-{label}",
-            source=source,
-        )
-        for source, label, tokens in [("a", 0, 100), ("a", 1, 101), ("b", 0, 101), ("b", 1, 100)]
+        _item("a-yes", 1, [good], source="a"),
+        _item("a-no", 0, [good], source="a"),
+        _item("b-yes", 1, [good], source="b"),
+        _item("b-no", 0, [long], source="b"),
     ]
     report = _audit(items, max_prompt_tokens=100)
-    assert report["train_y_mean"] == 0.5
-    assert report["train_y_mean_by_source"] == {"a": 0.5, "b": 0.5}
-    assert report["kept_y_mean_by_source"] == {"a": 0.0, "b": 1.0}
-    assert any(failure.startswith("kept_y_mean_by_source[a]") for failure in report["failures"])
-    assert any(failure.startswith("kept_y_mean_by_source[b]") for failure in report["failures"])
+    assert report["kept_y_mean_by_source"] == {"a": 0.5}
+    assert report["failures"] == ["source b has no surviving items"]
 
 
-def test_audit_checks_inclusive_per_source_label_bounds_even_when_global_mean_is_balanced():
-    items = [
-        _item(
-            "forced",
-            [_episode("<answer>0.02</answer>")],
-            label=int(index < positives),
-            item_id=f"{source}-{index}",
-            source=source,
-        )
-        for source, positives in [("a", 12), ("b", 13), ("c", 11), ("d", 14)]
-        for index in range(25)
-    ]
+def test_audit_refuses_imbalanced_output_from_the_group_filter(monkeypatch):
+    good = _episode("<answer>0.8</answer>")
+    items = [_item("yes-1", 1, [good]), _item("yes-2", 1, [good]), _item("no", 0, [good])]
+    # Inject skew at the filter boundary; the real filter cannot emit an imbalanced source.
+    monkeypatch.setattr(answer_rows, "kept_items", lambda items, _max_prompt_tokens: items)
     report = _audit(items)
-    assert report["train_y_mean"] == 0.5
-    source_failures = [failure.split("=")[0] for failure in report["failures"] if "y_mean_by_source" in failure]
-    assert source_failures == [
-        "train_y_mean_by_source[c]",
-        "train_y_mean_by_source[d]",
-        "kept_y_mean_by_source[c]",
-        "kept_y_mean_by_source[d]",
-    ]
+    assert report["failures"] == ["kept_y_mean_by_source[kalshi]=0.6667 outside [0.48, 0.52]"]
 
 
-def test_audit_requires_sampled_ids_and_metadata_to_match_the_explicit_train_cohort():
-    train = [
-        _item("forced", [_episode("<answer>0.02</answer>")], label=label, item_id=item_id)
-        for label, item_id in [(0, "match"), (1, "old-label"), (0, "old-source"), (1, "missing")]
-    ]
-    items = [
-        train[0],
-        {**train[1], "label": 0},
-        {**train[2], "source": "polymarket"},
-        {**train[3], "id": "unexpected"},
-    ]
-    report = _audit(items, train)
-    assert report["sampled_provenance"]["missing_ids"] == ["missing"]
-    assert report["sampled_provenance"]["unexpected_ids"] == ["unexpected"]
-    assert report["sampled_provenance"]["mismatched_ids"] == ["old-label", "old-source"]
-    assert any(failure.startswith("sampled provenance:") for failure in report["failures"])
-    assert not any(failure.startswith("sampled provenance:") for failure in _audit(train[:2])["failures"])
-
-
-def test_leaked_dates_flags_an_article_on_the_due_date():
-    clean = {
-        "id": "a",
-        "forecast_due_date": "2026-02-01",
-        "messages": [{"role": "tool", "content": "1. [N1] 2026-01-31 | t\n   s"}],
-    }
-    leak = {
-        "id": "b",
-        "forecast_due_date": "2026-02-01",
-        "messages": [{"role": "tool", "content": "[N2] t\nPublished: 2026-02-01\n\nx"}],
-    }
-    continuation_leak = {**clean, "id": "c", "episodes": [{"messages": leak["messages"]}]}
-    assert answer_rows.leaked_dates([clean, leak, continuation_leak]) == ["b", "c"]
-
-
-def test_audit_does_not_credit_malformed_non_tool_turns_as_answers():
-    items = [
-        _item("forced", [_episode("<answer>0.02</answer>")], label=0, item_id="valid"),
-        _item("forced", [_episode("I cannot forecast.")], label=1, item_id="malformed"),
-    ]
-    report = _audit(items)
-    assert report["answer_completion_rate"] == 0.5
-    assert any(failure.startswith("answer_completion_rate=") for failure in report["failures"])
+def test_audit_rejects_mislabeled_and_out_of_cohort_sampled_questions():
+    good = _episode("<answer>0.8</answer>")
+    train = [_row("yes", 1), _row("no", 0), _row("unselected", 0)]
+    items = [_item("yes", 0, [good]), _item("no", 0, [good]), _item("unexpected", 1, [good])]
+    report = _audit(items, train=train)
+    assert report["mismatched_ids"] == ["unexpected", "yes"]
+    assert report["failures"] == ["2 sampled items do not match one train row"]
 
 
 def test_hi_wrong_counts_confident_misses_only():
     assert answer_rows.hi_wrong_rate([0.9, 0.1, 0.9, None], [0, 1, 1, 0]) == 0.5
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

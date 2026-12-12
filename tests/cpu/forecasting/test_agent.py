@@ -59,21 +59,20 @@ def _episode(monkeypatch, replies, **kwargs):
 def test_episode_runs_the_tool_and_feeds_its_output_back(monkeypatch):
     episode, server = _episode(
         monkeypatch,
-        [_reply(calls=[("search_archive", {"query": "senate vote"})]), _reply("p <answer>0.7</answer>", tokens=5)],
+        [_reply(calls=[("web_search", {"query": "senate vote"})]), _reply("p <answer>0.7</answer>", tokens=5)],
     )
     assert episode["content"] == "p <answer>0.7</answer>"
     assert episode["tool_calls"] == 1 and not episode["forced"]
     assert episode["completion_tokens"] == 15
     call, tool, final = episode["messages"]
     assert call["role"] == "assistant" and call["reasoning_content"] == "think"
-    assert call["tool_calls"][0]["function"] == {"name": "search_archive", "arguments": '{"query": "senate vote"}'}
+    assert call["tool_calls"][0]["function"] == {"name": "web_search", "arguments": '{"query": "senate vote"}'}
     assert tool == {
         "role": "tool",
         "tool_call_id": "c0",
-        "name": "search_archive",
-        "content": search_env.run_tool(search_env.SearchArchive(_DOCS), "search_archive", {"query": "senate vote"}),
+        "name": "web_search",
+        "content": "[D1] 2025-01-02 | Senate vote scheduled — The vote is set.",
     }
-    assert "[D1]" in tool["content"]
     assert final == {"role": "assistant", "content": "p <answer>0.7</answer>", "reasoning_content": "think"}
     first, second = server.requests
     assert first["tools"] == search_env.TOOLS and first["tool_choice"] == "auto"
@@ -82,7 +81,7 @@ def test_episode_runs_the_tool_and_feeds_its_output_back(monkeypatch):
 
 
 def test_spent_turn_budget_forces_an_answer_and_ignores_late_calls(monkeypatch):
-    search = [("search_archive", {"query": "vote"})]
+    search = [("web_search", {"query": "vote"})]
     replies = [_reply(calls=search) for _ in range(search_env.MAX_TOOL_TURNS)]
     replies.append(_reply("<answer>0.4</answer>", calls=search))
     episode, server = _episode(monkeypatch, replies)
@@ -96,7 +95,7 @@ def test_spent_turn_budget_forces_an_answer_and_ignores_late_calls(monkeypatch):
 
 
 def test_a_forced_turn_without_an_answer_is_sampled_again_then_kept(monkeypatch):
-    search = [("search_archive", {"query": "vote"})]
+    search = [("web_search", {"query": "vote"})]
     replies = [_reply(calls=search) for _ in range(search_env.MAX_TOOL_TURNS)]
     replies += [_reply("calls a tool as text"), _reply("p <answer>0.3</answer>")]
     episode, server = _episode(monkeypatch, replies)
@@ -113,7 +112,7 @@ def test_a_forced_turn_without_an_answer_is_sampled_again_then_kept(monkeypatch)
 
 
 def test_call_budget_answers_extra_calls_with_an_error_then_forces(monkeypatch):
-    calls = [("open_article", {"doc_id": "D1"})] * 3
+    calls = [("fetch_page", {"doc_id": "D1"})] * 3
     episode, server = _episode(monkeypatch, [_reply(calls=calls), _reply("<answer>0.5</answer>")], calls=2)
     outputs = [message["content"] for message in episode["messages"] if message["role"] == "tool"]
     assert outputs[0].startswith("[D1]") and outputs[1].startswith("[D1]")
@@ -126,21 +125,21 @@ def test_hosted_requests_carry_no_reasoning_history(monkeypatch):
     hosted = agent.Sampling(**{**_SAMPLING.__dict__, "api_key": "k"})
     _episode_result, server = _episode(
         monkeypatch,
-        [_reply(calls=[("search_archive", {"query": "vote"})]), _reply("<answer>0.5</answer>")],
+        [_reply(calls=[("web_search", {"query": "vote"})]), _reply("<answer>0.5</answer>")],
         sampling=hosted,
     )
     assert all("reasoning_content" not in message for message in server.requests[1]["messages"])
 
 
 def test_branch_point_cuts_mid_episode_and_leaves_tools_to_compete_over(monkeypatch):
-    two = [("search_archive", {"query": "vote"}), ("search_archive", {"query": "poll"})]
+    two = [("web_search", {"query": "vote"}), ("web_search", {"query": "poll"})]
     replies = [_reply(calls=two) for _ in range(search_env.MAX_TOOL_TURNS)] + [_reply("<answer>0.4</answer>")]
     forced, _ = _episode(monkeypatch, replies)
     prefix, tool_turns, calls = agent.branch_point(forced)
     tool_turn_ends = [i for i, m in enumerate(forced["messages"]) if m["role"] == "assistant" and m.get("tool_calls")]
     assert prefix == forced["messages"][: tool_turn_ends[agent.BRANCH_TURNS]] and prefix[-1]["role"] == "tool"
     assert (tool_turns, calls) == (search_env.MAX_TOOL_TURNS - agent.BRANCH_TURNS, agent.MAX_CALLS - 4)
-    many = [("search_archive", {"query": str(i)}) for i in range(agent.MAX_CALLS - 1)]
+    many = [("web_search", {"query": str(i)}) for i in range(agent.MAX_CALLS - 1)]
     greedy, _ = _episode(monkeypatch, [_reply(calls=many), _reply(calls=two), _reply("<answer>0.4</answer>")])
     assert agent.branch_point(greedy) is None
     direct, _ = _episode(monkeypatch, [_reply("<answer>0.4</answer>")])
@@ -199,9 +198,7 @@ def test_rows_reward_the_whole_trajectory_with_the_search_reward():
         rewards.search_reward(0.9, 1, forced=False, total_calls=4),
         rewards.search_reward(0.9, 1, forced=True, total_calls=2),
     ]
-    assert branch_row["rewards"][0] - branch_row["rewards"][1] == pytest.approx(
-        rewards.FORCED_COST - rewards.CALL_COST
-    )
+    assert branch_row["rewards"][0] - branch_row["rewards"][1] == pytest.approx(rewards.FORCED_COST)
 
 
 def test_rows_leave_out_only_the_group_whose_prompt_passes_the_cap():

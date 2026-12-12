@@ -350,6 +350,7 @@ def _sample_vllm(
         max_num_seqs=args.max_num_seqs,
         gpu_memory_utilization=args.gpu_memory_utilization,
         loras=loras,
+        tensor_parallel_size=args.tensor_parallel_size,
     )
     log_path = args.out / "vllm.log"
     with generate.VllmServer(command, port=args.port, log_path=log_path, boot_timeout=args.boot_timeout) as server:
@@ -384,29 +385,7 @@ def usage_summary(predictions: list[dict[str, Any]]) -> dict[str, Any]:
         summary["turns_mean"] = sum(row["turns"] for row in predictions) / count
         summary["episode_seconds"] = generate.percentiles([row["seconds"] for row in predictions])
         summary["forced_retry_rate"] = sum(bool(row["forced_retries"]) for row in predictions) / count
-        summary["revision"] = revision_summary(predictions)
     return summary
-
-
-def revision_summary(predictions: list[dict[str, Any]]) -> dict[str, Any]:
-    """How the stated prior and the final answer score on the rows that give both, and how far the evidence moved
-    the forecast: the Brier gain from prior to answer isolates the retrieval-driven revision."""
-    paired = [row for row in predictions if row["prior"] is not None and row["probability"] is not None]
-    if not paired:
-        return {"paired": 0}
-    labels = [row["label"] for row in paired]
-    finals = [row["probability"] for row in paired]
-    priors = [row["prior"] for row in paired]
-    return {
-        "paired": len(paired),
-        "prior_rate": len(paired) / len(predictions),
-        "prior_brier": scoring.brier(priors, labels),
-        "final_brier": scoring.brier(finals, labels),
-        "mean_abs_revision": sum(abs(f - p) for f, p in zip(finals, priors, strict=True)) / len(paired),
-        "toward_outcome_rate": sum((f - p) * (2 * y - 1) > 0 for f, p, y in zip(finals, priors, labels, strict=True))
-        / len(paired),
-        "unrevised_rate": sum(f == p for f, p in zip(finals, priors, strict=True)) / len(paired),
-    }
 
 
 def _sample_hf(
@@ -474,7 +453,6 @@ def _write_result(
                         "turn_prompt_tokens": [turn["prompt_tokens"] for turn in record["turns"]],
                         "forced": record["forced"],
                         "forced_retries": record["forced_retries"],
-                        "prior": scoring.extract_prior(content),
                         "seconds": record["seconds"],
                         "messages": record["messages"],
                     }
@@ -619,6 +597,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--skip-template-check", action="store_true")
     parser.add_argument("--max-num-seqs", type=int, default=128)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
+    parser.add_argument("--tensor-parallel-size", type=int, default=1)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--boot-timeout", type=float, default=1800)
     parser.add_argument("--request-timeout", type=float, default=900)

@@ -225,6 +225,7 @@ def test_serve_command_pins_the_parser_and_adds_lora_only_with_an_adapter():
     assert "--revision" in command
     assert "--chat-template" in command
     assert "--enable-lora" not in command
+    assert "--tensor-parallel-size" not in command
     with_adapter = build_serve_command(
         model="meta-models/Muse-Glimmer-30B",
         revision="1297fd7dfeac4598948a5d15886968435c81c2b7",
@@ -235,7 +236,9 @@ def test_serve_command_pins_the_parser_and_adds_lora_only_with_an_adapter():
         max_num_seqs=8,
         gpu_memory_utilization=0.9,
         loras={"raw-100": "/mnt/a/checkpoint-100", "ema-100": "/mnt/a/checkpoint-100/ema-adapter"},
+        tensor_parallel_size=2,
     )
+    assert with_adapter[with_adapter.index("--tensor-parallel-size") + 1] == "2"
     assert with_adapter[with_adapter.index("--max-lora-rank") + 1] == "64"
     assert with_adapter[with_adapter.index("--max-loras") + 1] == "2"
     modules = with_adapter[with_adapter.index("--lora-modules") + 1 :]
@@ -243,9 +246,11 @@ def test_serve_command_pins_the_parser_and_adds_lora_only_with_an_adapter():
 
 
 def test_template_probe_requires_effort_and_refuses_a_date():
-    assert_reasoning_template("Reasoning strength: medium.\n<|start|>assistant")
+    assert_reasoning_template("Reasoning strength: high.\n<|start|>assistant")
+    with pytest.raises(RuntimeError, match="Reasoning strength: high"):
+        assert_reasoning_template("Reasoning strength: medium.\n<|start|>assistant")
     with pytest.raises(RuntimeError, match="current date"):
-        assert_reasoning_template("Reasoning strength: medium.\nCurrent date: 2020-01-01.\n<|start|>assistant")
+        assert_reasoning_template("Reasoning strength: high.\nCurrent date: 2020-01-01.\n<|start|>assistant")
 
     seen = {}
 
@@ -253,10 +258,10 @@ def test_template_probe_requires_effort_and_refuses_a_date():
         def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=False, **kwargs):
             seen["kwargs"] = kwargs
             seen["messages"] = messages
-            return "Reasoning strength: medium.\n<|start|>assistant"
+            return "Reasoning strength: high.\n<|start|>assistant"
 
     assert render_probe(_Tokenizer()).endswith("<|start|>assistant")
-    assert seen["kwargs"] == {"reasoning_effort": "medium"}
+    assert seen["kwargs"] == {"reasoning_effort": "high"}
     assert "current_date" not in seen["kwargs"]
 
 
@@ -426,6 +431,7 @@ def test_eval_command_parses_and_refuses_an_in_repo_output(tmp_path):
     assert args.adapter == "org/adapter"
     assert args.split == "test"
     assert args.seeds == [0, 1, 2]
+    assert args.max_tokens == 3072 and args.reasoning_effort == "high"
     with pytest.raises(SystemExit, match="inside the repo"):
         parse_args(["--data", "rows.jsonl", "--split", "test", "--out", str(_ROOT / "forecasting" / "out")])
     compared = parse_args(["--compare", "base.json", "trained.json", "--control", "control.json"])

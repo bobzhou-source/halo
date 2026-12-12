@@ -82,7 +82,7 @@ _SEARCH_ARCHIVE_NOTE = """Each question carries `docs`, its cached search archiv
 search, page fetches and Firecrawl scrapes) with a verified publication date before `forecast_due_date`, no
 modification date on or after it, no day or month on or after it in the URL, title or stored text, and no later year
 in the URL or title. Market, social and encyclopedia domains are excluded. The agent reads them through
-`search_archive` (BM25) and `open_article` (`forecasting/search_env.py`)."""
+`web_search` (BM25) and `fetch_page` (`forecasting/search_env.py`)."""
 
 _SEARCH_EVAL_CARD = """---
 license: other
@@ -119,10 +119,10 @@ tags: [forecasting, calibration, retrieval, offline-grpo, halo-competition]
   the agent searched the shared CC-NEWS archive (`forecasting/news_archive.py`), which returns only articles crawled
   before the question's `forecast_due_date`.
 - `offline` config, `main` split: Halo offline GRPO rows (`prompt`, `completions`, `rewards`, `reasoning_effort`,
-  `tools`) from groups of {episodes} `{base}` episodes with the archive tools. Each completion is one assistant turn
-  (a tool call or the forecast) after the question or after the first one or two tool turns of an episode, rewarded
-  for the whole trajectory: a strictly proper Brier plus clipped log score of the true outcome, minus 0.15 for a
-  forced answer and 0.03 per tool call past three; a missing forecast scores -2.
+  `tools`) from groups of {episodes} `{base}` turns with the `web_search` and `fetch_page` tools. Each completion is
+  one assistant turn (the forecast, or one more tool call) after the tool history the model reached on the question,
+  rewarded for the whole trajectory: a strictly proper Brier plus clipped log score of the true outcome, minus 0.15
+  for a forced answer and 0.03 per tool call past four; a missing forecast scores -2.
 - `offline` config, `permuted` split: the same completions scored against outcomes permuted across questions, the
   falsification control.
 """
@@ -136,9 +136,9 @@ tags: [forecasting, calibration, offline-grpo, lora, halo-competition]
 
 {competition}
 
-A rank-64 LoRA on `{base}` (revision `{base_revision}`), trained with Halo offline GRPO on `{train_repo}` and
-exported as the Polyak EMA (decay 0.995) of the trained weights. Prompt format and scoring:
-`forecasting/prompts.py` and `forecasting/eval.py` in the submission's Halo fork.
+A rank-{rank} LoRA on `{base}` (revision `{base_revision}`), trained with Halo offline GRPO on `{train_repo}`. This
+upload is {export}. Prompt format, the search agent and scoring: `forecasting/prompts.py`, `forecasting/agent.py`
+and `forecasting/eval.py` in the submission's Halo fork.
 """
 
 
@@ -250,13 +250,20 @@ def publish_search_eval(api: HfApi, archive_dir: Path, owner: str) -> str:
     return repo
 
 
-def publish_adapter(api: HfApi, path: Path, repo: str, train_repo: str) -> str:
-    """Create or update the private adapter repo from a saved PEFT directory; returns its id."""
-    if not (path / "adapter_config.json").is_file():
+def publish_adapter(api: HfApi, path: Path, repo: str, train_repo: str, export: str) -> str:
+    """Create or update the private adapter repo from a saved PEFT directory; ``export`` says which weights these
+    are on the card. Returns the repo id."""
+    config_path = path / "adapter_config.json"
+    if not config_path.is_file():
         raise FileNotFoundError(f"{path} holds no adapter_config.json: pass the run's output_dir or a checkpoint.")
     api.create_repo(repo, private=True, exist_ok=True)
     card = _ADAPTER_CARD.format(
-        base=BASE_MODEL, base_revision=BASE_REVISION, train_repo=train_repo, competition=COMPETITION_LINE
+        rank=json.loads(config_path.read_text(encoding="utf-8"))["r"],
+        base=BASE_MODEL,
+        base_revision=BASE_REVISION,
+        train_repo=train_repo,
+        export=export,
+        competition=COMPETITION_LINE,
     )
     api.upload_folder(
         repo_id=repo,
@@ -287,6 +294,7 @@ def main() -> None:
     adapter.add_argument("--path", type=Path, required=True)
     adapter.add_argument("--repo", required=True)
     adapter.add_argument("--train-repo", required=True)
+    adapter.add_argument("--export", required=True, help="which weights these are, e.g. 'the raw adapter at step 60'")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     api = HfApi()
@@ -297,7 +305,8 @@ def main() -> None:
     elif args.command == "search-eval":
         logger.info(json.dumps({"eval": publish_search_eval(api, args.archive, args.owner)}))
     else:
-        logger.info(json.dumps({"adapter": publish_adapter(api, args.path, args.repo, args.train_repo)}))
+        adapter_repo = publish_adapter(api, args.path, args.repo, args.train_repo, args.export)
+        logger.info(json.dumps({"adapter": adapter_repo}))
 
 
 if __name__ == "__main__":

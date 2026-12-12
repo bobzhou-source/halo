@@ -332,6 +332,7 @@ def run_check(args: argparse.Namespace) -> dict[str, Any]:
         max_num_seqs=args.max_num_seqs,
         gpu_memory_utilization=args.gpu_memory_utilization,
         loras={args.lora_name: adapter} if adapter else None,
+        tensor_parallel_size=args.tensor_parallel_size,
     )
     started = time.monotonic()
     with generate.VllmServer(
@@ -537,6 +538,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--skip-template-check", action="store_true")
     parser.add_argument("--max-num-seqs", type=int, default=128)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
+    parser.add_argument("--tensor-parallel-size", type=int, default=1)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--boot-timeout", type=float, default=1800)
     parser.add_argument("--request-timeout", type=float, default=900)

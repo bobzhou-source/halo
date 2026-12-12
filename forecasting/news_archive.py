@@ -33,10 +33,12 @@ MAX_QUERY_TERMS = 6
 COMMON_TERM_SHARE = 10
 MAX_SINGLE_TERM_DOCS = 1000
 _TOKEN = re.compile(r"[a-z0-9]+")
-# The unary + keeps SQLite on the full-text match rather than walking the crawl-date index.
-_NEWEST = (
-    "SELECT d.id FROM docs_fts JOIN docs AS d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ? AND +d.crawl_date < ? "
-    "ORDER BY d.crawl_date DESC, d.id DESC LIMIT ?"
+# Row ids rise with the crawl day, so a day window is a row id range the full-text index walks newest first.
+_NEWEST = "SELECT rowid FROM docs_fts WHERE docs_fts MATCH ? AND rowid < ? AND rowid >= ? ORDER BY rowid DESC LIMIT ?"
+_FIRST_ID_FROM = "SELECT id FROM docs WHERE crawl_date >= ? ORDER BY crawl_date, id LIMIT 1"
+_UNORDERED_IDS = (
+    "SELECT count(*) FROM (SELECT id, lag(id) OVER (ORDER BY crawl_date, id) AS previous FROM docs) "
+    "WHERE id < previous"
 )
 
 
@@ -63,6 +65,8 @@ class NewsArchive:
         self.size = connection.execute("SELECT coalesce(max(id), 0) FROM docs").fetchone()[0]
         # Fails here, not mid-episode, on a Python whose SQLite lacks FTS5.
         connection.execute("SELECT rowid FROM docs_fts WHERE docs_fts MATCH 'a' LIMIT 0").fetchall()
+        if connection.execute(_UNORDERED_IDS).fetchone()[0]:
+            raise ValueError(f"news archive {self.path} does not number its articles in crawl-day order")
 
     def _connection(self) -> sqlite3.Connection:
         connection = getattr(self._local, "connection", None)
@@ -76,22 +80,29 @@ class NewsArchive:
             return []
         marks = ",".join("?" * len(terms))
         counts = dict(self._connection().execute(f"SELECT term, docs FROM terms WHERE term IN ({marks})", terms))
-        ranked = sorted((term for term in terms if term in counts), key=lambda term: (counts[term], terms.index(term)))
+        known = [term for term in terms if term in counts]
+        ranked = sorted(known, key=lambda term: (counts[term], terms.index(term)))
         narrow = [term for term in ranked if counts[term] * COMMON_TERM_SHARE <= self.size] or ranked[:1]
         return [(term, counts[term]) for term in narrow[:MAX_QUERY_TERMS]]
 
-    def search(self, terms: list[str], before: str, limit: int) -> list[dict]:
-        """Up to ``limit`` articles for ``terms`` crawled before the ISO day ``before``: those holding more of the
-        rarest terms first, newest first among equals. Each carries ``matched``, the terms it holds."""
+    def search(
+        self, terms: list[str], before: str, limit: int, *, since: str = "", newest: bool = False
+    ) -> list[dict]:
+        """Up to ``limit`` articles for ``terms`` crawled on or after the ISO day ``since`` and strictly before
+        ``before``: those holding more of the rarest terms first, newest first among equals. ``newest`` orders by
+        crawl day alone, over the articles holding at least the two rarest terms (one when nothing holds two).
+        Each carries ``matched``, the terms it holds."""
         chosen = self._query_terms(terms)
         rare = [term for term, docs in chosen if docs <= MAX_SINGLE_TERM_DOCS]
         tiers = [(size, match_expression([term for term, _ in chosen[:size]])) for size in range(len(chosen), 1, -1)]
-        tiers += [(1, " OR ".join(f'"{term}"' for term in rare))] if rare else []
+        single = [(1, " OR ".join(f'"{term}"' for term in rare))] if rare else []
+        connection = self._connection()
+        end, start = (
+            (connection.execute(_FIRST_ID_FROM, (day,)).fetchone() or (self.size + 1,))[0] for day in (before, since)
+        )
         found: dict[int, int] = {}
-        for size, expression in tiers:
-            for (doc_id,) in self._connection().execute(_NEWEST, (expression, before, limit)):
-                found.setdefault(doc_id, size)
-            if len(found) >= limit:
+        for size, expression in tiers + single:
+            if newest and size == 1 and found:
                 break
         top = list(found.items())[:limit]
         if not top:
