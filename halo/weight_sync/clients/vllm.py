@@ -369,6 +369,18 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         if self._transport is not None:
             self._transport.abort()
 
+    def _broadcast_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool) -> None:
+        # The wire closes a buffer *after* crossing its limit. Put independent oversized expert banks first
+        # so the interleave output is the send buffer, not concatenated with the preceding layer's tail.
+        if self._owns_stager:
+            chunk.sort(
+                key=lambda item: item[0].endswith((".experts.gate_up_proj", ".experts.down_proj"))
+                and item[1].nbytes > PACKED_BUFFER_BYTES
+                and item[1].dtype != torch.float8_e4m3fn,
+                reverse=True,
+            )
+        super()._broadcast_chunk(chunk, final)
+
     def prepare_chunk_send(self, chunk: list[tuple[str, torch.Tensor]]) -> None:
         """Everything that can refuse the chunk runs first, as the RPC holds the engine in its collective."""
         communicator = self._require_communicator()
@@ -376,7 +388,6 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         if self._packed_streams is None and torch.device(device).type == "cuda":
             with torch.cuda.device(device):
                 self._packed_streams = [torch.cuda.Stream() for _ in range(PACKED_NUM_BUFFERS)]
-        # A copy made on a pack stream would stay in that stream's pool, so the producer copies nothing.
         misplaced = [name for name, param in chunk if param.device != device]
         if misplaced:
             raise RuntimeError(

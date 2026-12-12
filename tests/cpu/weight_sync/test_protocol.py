@@ -304,6 +304,59 @@ def test_a_middle_chunk_lands_while_the_next_is_prepared_and_before_it_is_declar
     assert server.update_open is False and server.paused is False and client.can_replay_sync
 
 
+def test_the_tail_is_packed_before_the_queued_send_and_does_not_replace_its_payload(server, client, monkeypatch):
+    """The queued sender can start after the next staging replaced the cache, but must still send its own bytes."""
+    set_chunk_budget(monkeypatch.setattr, 512)
+    packed = []
+    broadcast = []
+    middle_can_send = threading.Event()
+    send_calls = 0
+    real_stage = client._stager.stage
+    real_call = client_base.AsyncCall
+
+    def stage(chunk):
+        staged = real_stage(chunk)
+        packed.append(chunk[0][0])
+        if chunk[0][0] == "tail":
+            middle_can_send.set()
+        return staged
+
+    def start(fn, name):
+        nonlocal send_calls
+        if name != "the chunk's broadcast":
+            return real_call(fn, name)
+        send_calls += 1
+        if send_calls != 2:
+            return real_call(fn, name)
+
+        def delayed_send():
+            assert middle_can_send.wait(5), "the tail was not packed while the middle chunk was queued"
+            fn()
+
+        return real_call(delayed_send, name)
+
+    def record(buffers, **kwargs):
+        broadcast.append(buffers[0].view(torch.bfloat16)[0].item())
+
+    monkeypatch.setattr(client._stager, "stage", stage)
+    monkeypatch.setattr(client_base, "AsyncCall", start)
+    monkeypatch.setattr(wsc, "broadcast_packed", record)
+
+    params = [
+        (name, torch.full((512,), value, dtype=torch.bfloat16))
+        for name, value in (("first", 1), ("middle", 2), ("tail", 3))
+    ]
+    try:
+        push(client, params)
+    finally:
+        middle_can_send.set()
+
+    assert packed == ["first", "middle", "tail"]
+    assert broadcast == [1, 2, 3]
+    assert server.count("POST /update_weights") == 3
+    assert server.update_open is False and server.paused is False
+
+
 def test_a_close_that_fails_after_chunks_landed_leaves_the_engine_paused(server, client, monkeypatch):
     """A reload left unfinished holds the same mixed model as a failed chunk, and a resume serves it."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)

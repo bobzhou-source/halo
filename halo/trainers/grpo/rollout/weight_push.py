@@ -11,6 +11,7 @@ from typing import Protocol
 
 import torch
 from accelerate.utils import is_peft_model
+from torch.distributed.tensor import DTensor
 from transformers.core_model_loading import rename_source_key
 
 from halo.checkpoint.hub_layout import export_conversions, reversed_export_transforms, revert_conversions
@@ -46,7 +47,7 @@ from halo.models.moe.family_specs import (
 from halo.models.peft_adapters import LoraFolds, adapted_tied_embeddings, lora_fold_targets
 from halo.runtime.collectives import collective_side_stream
 from halo.runtime.consensus import DeferredRankFailure, barrier_on_exit
-from halo.runtime.dtensor import materialize_dtensor
+from halo.runtime.dtensor import materialize_dtensor, to_local
 from halo.runtime.ranks import is_global_main_process
 from halo.weight_sync.chunking import WEIGHT_SYNC_CHUNK_BYTES
 from halo.weight_sync.registry import resolve_weight_sync_client
@@ -526,6 +527,10 @@ def reject_unsyncable_model(
     _reject_balancing_state(model)
 
 
+def _storage_ptr(tensor: torch.Tensor) -> int:
+    return to_local(tensor).untyped_storage().data_ptr()
+
+
 class _HubForwarder:
     """The engine skips an unknown name silently, hence the hub keys. A tensor a reverse ``WeightConverter`` claims is
     held until :meth:`flush`, as a many-to-one revert needs all its sources."""
@@ -552,14 +557,14 @@ class _HubForwarder:
         self._conversions = export_conversions(self._model)
         self._renamings, self._converters = reversed_export_transforms(self._conversions)
 
-    def send(self, name: str, tensor: torch.Tensor, *, bounded: bool = True) -> None:
-        """``bounded=False`` for a tensor the caller keeps alive and flushes itself, whose hold adds no bytes."""
-        self._guard.run(partial(self._forward, name, tensor, bounded))
+    def send(self, name: str, tensor: torch.Tensor, *, bounded: bool = True, owned: bool = False) -> None:
+        """Forward an immutable temporary with ``owned=True``. ``bounded=False`` when the caller flushes its own hold."""
+        self._guard.run(partial(self._forward, name, tensor, bounded, owned))
 
     def flush(self) -> None:
         self._guard.run(self._revert_held)
 
-    def _forward(self, name: str, tensor: torch.Tensor, bounded: bool) -> None:
+    def _forward(self, name: str, tensor: torch.Tensor, bounded: bool, owned: bool) -> None:
         for layer_name, layer in self._ep_layers.items():
             prefix = f"{layer_name}."
             if name.startswith(prefix):
@@ -570,11 +575,11 @@ class _HubForwarder:
             if name is None:
                 return
         if not self._conversions:
-            self._emit(name, tensor)
+            self._emit(name, tensor, owned=owned)
             return
         renamed, claimed_by = rename_source_key(name, self._renamings, self._converters, reverse=True)
         if claimed_by is None:
-            self._emit(renamed, tensor)
+            self._emit(renamed, tensor, owned=owned)
             return
         self._held[name] = tensor
         if not bounded:
@@ -595,16 +600,17 @@ class _HubForwarder:
             return
         held, self._held, self._held_bytes = self._held, {}, 0
         for hub_name, hub_tensor in revert_conversions(self._model, held, self._conversions).items():
-            self._emit(hub_name, hub_tensor)
+            self._emit(hub_name, hub_tensor, owned=False)
 
-    def _emit(self, hub_name: str, tensor: torch.Tensor) -> None:
+    def _emit(self, hub_name: str, tensor: torch.Tensor, *, owned: bool) -> None:
         """Under block-FP8 rollouts a selected weight goes out as the fp8 values and scales the server stores."""
+        # Keeping a small view would keep its whole bank alive across chunk boundaries.
+        owned = owned and tensor.nbytes == tensor.untyped_storage().nbytes()
         if self._fp8_plan is None:
-            self._client.update_named_param(self._served_name(hub_name), tensor)
+            self._client.update_named_param(self._served_name(hub_name), tensor, owned=owned)
             return
         for sent_name, sent in self._fp8_plan.expand(hub_name, tensor):
-            # A tensor the plan made is nobody else's; one it passed through still aliases the live weight.
-            self._client.update_named_param(self._served_name(sent_name), sent, owned=sent is not tensor)
+            self._client.update_named_param(self._served_name(sent_name), sent, owned=owned or sent is not tensor)
 
     def _served_name(self, hub_name: str) -> str:
         return hub_name if self._spelling is None else self._spelling(hub_name)
@@ -644,17 +650,20 @@ def _send_ep_expert_weights(
 
     for index in range(min(ahead, len(layers))):
         issue(index)
-    for index, (layer_name, _) in enumerate(layers):
+    for index, (layer_name, layer) in enumerate(layers):
         if index + ahead < len(layers):
             issue(index + ahead)
         pending = issued.popleft()
         gathered = guard.run(pending.finish) if forwarder is not None and pending is not None else None
         del pending
         if gathered:
+            # EP1 may return a detached view of a live parameter rather than a new receive or interleave.
+            live_storage = {_storage_ptr(param) for _, param in layer.expert_named_params()}
             for param_name, param_data in gathered.items():
                 # Alive in ``gathered`` until the flush below, so a hub split's hold costs nothing here; Step-3.7's
                 # fused bank alone is 5.6 GiB per layer at its release shape.
-                forwarder.send(f"{layer_name}.{param_name}", param_data, bounded=False)
+                owned = _storage_ptr(param_data) not in live_storage
+                forwarder.send(f"{layer_name}.{param_name}", param_data, bounded=False, owned=owned)
             # Per layer, so a hub split of these experts never outlives the next gather.
             forwarder.flush()
             del param_data  # the loop's last binding would hold one tensor through the next gather
@@ -667,9 +676,11 @@ def _send_engine_loaded_buffers(ep_layers: dict[str, EPMoELayerBase], forwarder:
     forwarder's holding."""
     for layer_name, layer in ep_layers.items():
         for attr in _engine_loaded_buffer_attrs(layer, config):
-            data = materialize_dtensor(_engine_loaded_buffer(layer, attr))
+            source = _engine_loaded_buffer(layer, attr)
+            data = materialize_dtensor(source)
             if forwarder is not None:
-                forwarder.send(f"{layer_name}.{attr}", data)
+                owned = data is not source and _storage_ptr(data) != _storage_ptr(source)
+                forwarder.send(f"{layer_name}.{attr}", data, owned=owned)
 
 
 def _send_dense_weights(
@@ -683,19 +694,21 @@ def _send_dense_weights(
     folded: set[int] = set()
     # Stream gather→send→drop (a dict = full dense copy/rank: OOM at 70B+); param order keeps collectives in step.
     for name, param in _dense_params(model, ep_layers):
-        if id(param) in folds:
-            folded.add(id(param))
+        param_id = id(param)
+        folding = param_id in folds
+        if folding:
+            folded.add(param_id)
         data = materialize_dtensor(lora_folded_data(param, folds))
         if forwarder is not None:
-            # An unfolded param aliases the live weight; the client snapshots it, so no clone.
-            forwarder.send(name, data)
+            owned = (folding or isinstance(param, DTensor)) and _storage_ptr(data) != _storage_ptr(param)
+            forwarder.send(name, data, owned=owned)
         # Dropped before the next gather, so two full tensors are never alive at once.
         del data
     _reject_unpushed_folds(model, folds, folded)
 
     for name, full_tensor in iter_hand_sliced_full(model):
         if forwarder is not None:
-            forwarder.send(name, full_tensor)
+            forwarder.send(name, full_tensor, owned=True)
     if forwarder is not None:
         forwarder.flush()
 

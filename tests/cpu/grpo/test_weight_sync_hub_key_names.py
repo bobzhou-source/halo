@@ -8,11 +8,14 @@ import pytest
 import torch
 import torch.nn as nn
 
+from halo.distributed.expert_parallel.families.gpt_oss import EPGptOssMoELayer
 from halo.distributed.expert_parallel.families.laguna import EPLagunaMoELayer
 from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase
 from halo.models.moe.family_specs import MoEFamilySpec
 from halo.trainers.grpo.rollout.weight_push import gather_and_send_weights
-from tests.common.ep_stubs import ReadyGatherMixin
+from halo.weight_sync.chunking import snapshot_to_sync_device
+from tests.common.ep_stubs import ReadyGatherMixin, bare_ep_layer
+from tests.common.weight_sync import gathering_on_the_host
 
 LAYER_PATH = "mlp"
 NUM_EXPERTS, HIDDEN, INTERMEDIATE = 2, 6, 4
@@ -70,7 +73,7 @@ class _RecordingSender:
     def __init__(self):
         self.sent: dict[str, torch.Tensor] = {}
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         assert name not in self.sent, f"{name} forwarded twice"
         self.sent[name] = weights
 
@@ -137,6 +140,40 @@ def test_dense_only_model_forwards_live_names():
     gather_and_send_weights(model, sender)
 
     assert set(sender.sent) == {"embed.weight", f"{LAYER_PATH}.weight"}
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_ep1_snapshots_live_experts_but_reuses_a_fresh_interleave(grouped):
+    gate = torch.ones(NUM_EXPERTS, HIDDEN, INTERMEDIATE)
+    up = torch.full_like(gate, 2)
+    interleaved = torch.stack((gate, up), dim=-1).flatten(-2)
+    layer = bare_ep_layer(
+        EPGptOssMoELayer,
+        down_proj=torch.full((NUM_EXPERTS, INTERMEDIATE, HIDDEN), 3.0),
+        **({"gate_proj_gmm": gate, "up_proj_gmm": up} if grouped else {"gate_up_proj": interleaved.clone()}),
+    )
+    layer.ep_config.process_group = None
+    gate_name = f"{LAYER_PATH}.experts.gate_up_proj"
+    down_name = f"{LAYER_PATH}.experts.down_proj"
+
+    class _BufferingSender(_RecordingSender):
+        def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
+            snapshot = snapshot_to_sync_device(
+                name, weights, device=None, buffered_bytes=0, budget=0, flush=self.finish_weight_update, owned=owned
+            )
+            if name == gate_name:
+                assert (snapshot is weights) == grouped
+            self.sent[name] = snapshot
+
+    sender = _BufferingSender()
+    with gathering_on_the_host():
+        gather_and_send_weights(_Model(layer), sender)
+
+    with torch.no_grad():
+        for _, param in layer.expert_named_params():
+            param.zero_()
+    assert torch.equal(sender.sent[gate_name], interleaved)
+    assert torch.equal(sender.sent[down_name], torch.full_like(layer.down_proj, 3.0))
 
 
 if __name__ == "__main__":

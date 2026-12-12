@@ -63,7 +63,7 @@ class _FakeClient:
     def scope_co_load_groups(self, module_names) -> None:
         """Nothing in this policy is co-loaded; the forwarding rank scopes its client before the push."""
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         self.sent.append(name)
         if self._fail_send_at and len(self.sent) == self._fail_send_at:
             raise _EngineRejected(f"engine refused parameter {len(self.sent)}")
@@ -229,6 +229,9 @@ class _FakeEPLayer(ReadyGatherMixin):
             raise torch.cuda.OutOfMemoryError("CUDA out of memory: tried to allocate 28.00 GiB")
         return {"experts.gate_up_proj": torch.zeros(2, 2)}
 
+    def expert_named_params(self):
+        return ()
+
 
 class _CountingForwarder:
     """Stands in for ``_HubForwarder``: only its presence decides that this rank retains."""
@@ -236,7 +239,7 @@ class _CountingForwarder:
     def __init__(self):
         self.sent: list[str] = []
 
-    def send(self, name: str, tensor: torch.Tensor, *, bounded: bool = True) -> None:
+    def send(self, name: str, tensor: torch.Tensor, *, bounded: bool = True, owned: bool = False) -> None:
         self.sent.append(name)
 
     def flush(self) -> None:

@@ -312,7 +312,8 @@ class WeightSyncPool:
             connection_timeout=self.connection_timeout,
             group_host=config.get("group_host"),
         )
-        client.share_stager(self._stager)
+        if len(self.server_configs) > 1:
+            client.share_stager(self._stager)
         client.init_communicator(device=device)
         if self._co_load_module_names is not None:
             client.scope_co_load_groups(self._co_load_module_names)

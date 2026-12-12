@@ -6,11 +6,16 @@ from __future__ import annotations
 
 import weakref
 from collections.abc import Callable
+from functools import partial
 
 import pytest
 import torch
 
+from halo.models.moe.expert_layout import interleave_gate_up
+from halo.weight_sync import staging
 from halo.weight_sync.chunking import snapshot_to_sync_device
+from halo.weight_sync.clients import vllm as vllm_module
+from halo.weight_sync.clients.server_calls import AsyncCall
 from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
 from tests.common.repo import probe_findings
@@ -68,6 +73,34 @@ def test_a_tensor_the_caller_made_is_its_own_snapshot_and_a_live_one_is_copied()
     assert snapshot_to_sync_device("w", strided, owned=True, **kwargs).is_contiguous(), "a strided tensor still copies"
     elsewhere = snapshot_to_sync_device("w", made, owned=True, **{**kwargs, "device": torch.device("meta")})
     assert elsewhere.device.type == "meta", "a tensor off the sync device still moves"
+
+
+def test_interleaved_banks_are_the_wire_buffers_even_after_a_small_layer_tail(monkeypatch):
+    client = offline_client(VLLMWeightSyncClient)
+    gate = torch.arange(12, dtype=torch.bfloat16).reshape(2, 2, 3)
+    banks = [interleave_gate_up(gate + offset, -gate) for offset in (0, 10)]
+    limit = gate.nbytes
+    monkeypatch.setattr(vllm_module, "PACKED_BUFFER_BYTES", limit)
+    monkeypatch.setattr(staging, "pack_tensors", partial(staging.pack_tensors, buffer_size_bytes=limit))
+    declared, wire = [], []
+
+    def declare(chunk, final):
+        declared.extend(name for name, _ in chunk)
+        return AsyncCall(lambda: None)
+
+    client.prepare_chunk_send = lambda chunk: None
+    client.declare_chunk = declare
+    client.send_staged = lambda staged: wire.extend(staged.wire)
+    for i, bank in enumerate(banks):
+        client.update_named_param(f"{i}.bias", torch.tensor([i], dtype=gate.dtype))
+        client.update_named_param(f"{i}.experts.gate_up_proj", bank, owned=True)
+    client._broadcast_chunk(client.drain_param_buffer(), final=True)
+
+    assert declared == ["0.experts.gate_up_proj", "1.experts.gate_up_proj", "0.bias", "1.bias"]
+    for sent, bank in zip(wire[:-1], banks, strict=True):
+        assert sent.data_ptr() == bank.data_ptr()
+        assert torch.equal(sent.view(gate.dtype).view_as(bank), bank)
+    assert wire[-1].view(gate.dtype).tolist() == [0, 1]
 
 
 def test_a_snapshot_is_contiguous_and_on_the_requested_device():

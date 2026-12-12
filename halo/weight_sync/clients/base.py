@@ -374,11 +374,14 @@ class WeightSyncClientBase(UpdateStream, ABC):
         """Stage ``chunk``, unless a client sharing the stager already did, and queue it."""
         self.send_staged(self._stager.stage(chunk))
 
-    def send_chunk_on_sync_device(self, chunk: list[tuple[str, torch.Tensor]]) -> None:
-        """:meth:`send_chunk` from a thread of its own, whose current device starts at 0."""
+    def send_chunk_on_sync_device(self, chunk: list[tuple[str, torch.Tensor]] | StagedChunk) -> None:
+        """Send from a thread of its own, whose current device starts at 0."""
         if self.sync_device is not None and self.sync_device.type == "cuda":
             torch.cuda.set_device(self.sync_device)
-        self.send_chunk(chunk)
+        if isinstance(chunk, StagedChunk):
+            self.send_staged(chunk)
+        else:
+            self.send_chunk(chunk)
 
     def share_stager(self, stager: ChunkStager) -> None:
         """Stage through ``stager``, which several clients of one pool share and whose owner releases."""
@@ -880,10 +883,19 @@ class WeightSyncClientBase(UpdateStream, ABC):
         communicator inside the first broadcast), and the engine's refusal of the chunk must still be read. Under
         :attr:`PIPELINES_CHUNKS` a middle chunk returns once queued; the first lands before returning, so its failure
         keeps the sync replayable."""
-        self._land_chunk_in_flight()
-        self.prepare_chunk_send(chunk)
+        payload: list[tuple[str, torch.Tensor]] | StagedChunk = chunk
+        if self.PIPELINES_CHUNKS and self._owns_stager:
+            try:
+                self.prepare_chunk_send(chunk)
+                # Keep the actual staging alive for its sender even if the next pack replaces the cache first.
+                payload = self._stager.stage(chunk)
+            finally:
+                self._land_chunk_in_flight()
+        else:
+            self._land_chunk_in_flight()
+            self.prepare_chunk_send(chunk)
         declared = self.declare_chunk(chunk, final)
-        sent = AsyncCall(partial(self.send_chunk_on_sync_device, chunk), name="the chunk's broadcast")
+        sent = AsyncCall(partial(self.send_chunk_on_sync_device, payload), name="the chunk's broadcast")
         if self.PIPELINES_CHUNKS and self._chunks_sent and not final:
             self._chunk_in_flight = (declared, sent)
             return
@@ -1037,8 +1049,10 @@ class WeightSyncClientBase(UpdateStream, ABC):
     def _finish_engine_update(self, tail: list[tuple[str, torch.Tensor]]) -> None:
         """Send ``tail`` and close the update; the resume follows."""
         try:
-            self._land_chunk_in_flight()
-            self._transmit_chunk(tail, final=True)
+            if tail:
+                self._transmit_chunk(tail, final=True)
+            else:
+                self._land_chunk_in_flight()
             self.release_send_buffers()
             self.end_engine_update(flushed=bool(tail), chunks_landed=self._chunks_sent)
         finally:

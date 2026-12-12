@@ -172,13 +172,19 @@ def test_a_send_held_when_the_engine_call_ends_without_a_reply_says_how_it_ended
     ring = FakeRing(ready=False, abortable=False)
     pool, _ = rig(engine, ring)
 
-    def ended_without_a_reply(self, chunk, final):
+    client_cls = type(pool._clients[0])
+    start = client_cls._start_collective_rpc
+
+    def ended_without_a_reply(self, path, **kwargs):
+        if path != _DECLARE[engine]:
+            return start(self, path, **kwargs)
+
         def fail():
             raise error
 
-        return AsyncCall(fail, name=_DECLARE[engine])
+        return AsyncCall(fail, name=path)
 
-    monkeypatch.setattr(type(pool._clients[0]), "declare_chunk", ended_without_a_reply)
+    monkeypatch.setattr(client_cls, "_start_collective_rpc", ended_without_a_reply)
 
     outcome = _push(pool)
 

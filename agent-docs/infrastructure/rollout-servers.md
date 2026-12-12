@@ -116,12 +116,13 @@ layer, and the same again for the layer issued ahead), plus the snapshot of the 
 staged copy of it. Each of the last two is the size of that chunk: SGLang's arena, grown to the largest chunk, or
 vLLM's packed buffers. At 397B with the default one layer ahead that is 12.9 + 12.9 + 8.6 + 8.6 GB, calculated from
 the fused bank's 8.6 GB, and 12.9 GB less at `HALO_WEIGHT_SYNC_GATHER_AHEAD=0`.
-vLLM stages a whole chunk before broadcasting it, so a single server also holds one chunk's packed copy, and the
-engine holds up to a chunk of received buffers until the layers in them load; lower `HALO_WEIGHT_SYNC_CHUNK_MB` to
-bound both. vLLM's client pipelines its chunks: a chunk after the first returns once
+A tensor made for the push can serve as its own snapshot. On a single vLLM server the sender puts oversized
+expert banks first in each chunk. Each then fills a wire buffer on its own, so the GPT-OSS gate/up interleave
+writes the bytes NCCL reads. The engine holds up to a chunk of received buffers until the layers in them load;
+lower `HALO_WEIGHT_SYNC_CHUNK_MB` to bound staging on both sides. vLLM's client pipelines its chunks: a middle chunk returns once
 declared and its broadcast queued, and lands (the engine's reply and the send's drain) before the next chunk is
-declared or the update closes, so the forwarding rank snapshots and stages the next chunk while the engine loads this
-one. That keeps one more chunk's snapshot and packed copy alive, and never puts two declares in flight. A failure of a
+declared or the update closes. With a private stager the sender packs the next chunk before waiting for that
+reply. That can keep one more chunk's snapshot and packed copy alive, but never puts two declares in flight. A failure of a
 pipelined chunk surfaces at the next chunk or the close with the same verdict as one in turn; the first chunk always
 lands before the sync goes on, so its failure stays replayable. SGLang's client sends in turn: its arena is reused by
 the next chunk. The staging is made once per chunk and every server's client broadcasts

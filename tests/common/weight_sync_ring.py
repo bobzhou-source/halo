@@ -7,8 +7,10 @@ from typing import Any
 import torch
 
 from halo.weight_sync.clients.base import WeightSyncClientBase
+from halo.weight_sync.clients.server_calls import AsyncCall
 from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
+from halo.weight_sync.staging import StagedChunk
 from halo.weight_sync.transport.pynccl import UniqueIdStore
 from tests.common.fake_engines import FakeEngineServer, FakeSGLangServer, FakeVLLMServer
 
@@ -31,8 +33,8 @@ class FakeRing:
         """A re-formed group is a new communicator, which the previous one's abort does not reach."""
         self.aborted.clear()
 
-    def send(self, chunk: list[tuple[str, torch.Tensor]]) -> None:
-        self.chunks.append([name for name, _ in chunk])
+    def send(self, names: list[str]) -> None:
+        self.chunks.append(names)
         while not (self.peers_ready.is_set() or (self.abortable and self.aborted.is_set())):
             self.peers_ready.wait(0.01)
         if self.aborted.is_set():
@@ -67,7 +69,7 @@ class RingSGLangClient(SGLangWeightSyncClient):
             raise RuntimeError("Call init_communicator() first")
 
     def send_chunk(self, chunk) -> None:
-        self.ring.send(chunk)
+        self.ring.send([name for name, _ in chunk])
 
     def abort_transport(self) -> None:
         self.ring.abort()
@@ -91,8 +93,15 @@ class RingVLLMClient(VLLMWeightSyncClient):
     def prepare_chunk_send(self, chunk) -> None:
         self.verify_transport()
 
+    def declare_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool) -> AsyncCall:
+        self._declared_names = [name for name, _ in chunk]
+        return super().declare_chunk(chunk, final)
+
     def send_chunk(self, chunk) -> None:
-        self.ring.send(chunk)
+        self.ring.send([name for name, _ in chunk])
+
+    def send_staged(self, staged: StagedChunk) -> None:
+        self.ring.send(self._declared_names)
 
     def abort_transport(self) -> None:
         if self._transport is not None:
