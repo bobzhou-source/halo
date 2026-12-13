@@ -1,6 +1,5 @@
-"""Muse Glimmer's text decoder on Triton kernels, behind ``HALO_MUSE_GLIMMER_KERNELS``: the four ``1 + w`` sandwich
-norms of every layer on the centered RMS norm kernel, and the SwiGLU on the fused GLU combine. Upstream's forwards are
-the reference and the fallback for any call the kernels cannot take, so the knob off runs upstream's arithmetic."""
+"""Muse Glimmer's centered sandwich norms, weightless Q/K norms and SwiGLU on fused kernels.
+``HALO_MUSE_GLIMMER_KERNELS=0`` runs upstream's forwards."""
 
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ from halo.models.upstream.upstream_guard import verify_upstream_parameters
 # The forwards transformers ships, before apply_muse_glimmer_patches replaces them.
 UPSTREAM_CENTERED_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm.forward
 UPSTREAM_MLP_FORWARD = modeling_muse_glimmer.MuseGlimmerTextMLP.forward
+UPSTREAM_RMS_NORM_FORWARD = modeling_muse_glimmer.MuseGlimmerRMSNorm.forward
 
 _KERNEL_DTYPES = (torch.bfloat16, torch.float16, torch.float32)
 # An MLP's combine, latched on its first call: an activation probe per call would cost a dozen launches.
@@ -31,6 +31,20 @@ def uses_muse_glimmer_kernels() -> bool:
 def _is_plain_cuda(*tensors: torch.Tensor) -> bool:
     """CUDA tensors that are neither DTensors nor other subclasses, which the kernels cannot read."""
     return all(type(t) in (torch.Tensor, nn.Parameter) and t.is_cuda for t in tensors)
+
+
+def _rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    """Normalize the projected heads in their contiguous [batch, time, heads, width] layout."""
+    if (
+        self.with_scale
+        or hidden_states.ndim != 4
+        or not uses_muse_glimmer_kernels()
+        or not _is_plain_cuda(hidden_states)
+        or hidden_states.dtype not in _KERNEL_DTYPES
+    ):
+        return UPSTREAM_RMS_NORM_FORWARD(self, hidden_states)
+    heads = hidden_states.transpose(1, 2)
+    return nn.functional.rms_norm(heads, (heads.size(-1),), eps=self.variance_epsilon).transpose(1, 2)
 
 
 def _centered_norm_forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -62,5 +76,8 @@ def apply_muse_glimmer_patches() -> None:
         return
     verify_upstream_parameters(norm.forward, ("self", "x"), "_centered_norm_forward")
     verify_upstream_parameters(mlp.forward, ("self", "x"), "_mlp_forward")
+    rms = modeling_muse_glimmer.MuseGlimmerRMSNorm
+    verify_upstream_parameters(rms.forward, ("self", "hidden_states"), "_rms_norm_forward")
+    patch_layer_forward(rms, _rms_norm_forward)
     patch_layer_forward(norm, _centered_norm_forward)
     patch_layer_forward(mlp, _mlp_forward)

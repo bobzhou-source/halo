@@ -148,10 +148,14 @@ def candidate_policies(num_layers: int) -> list[int]:
     return [*policies, 1]
 
 
-def plan_budget_bytes(step: StepMemory, total_device_bytes: int, ep_group_size: int) -> int:
+def plan_budget_bytes(
+    step: StepMemory, total_device_bytes: int, ep_group_size: int, *, exact_cache: bool = False
+) -> int:
     """The budget fraction net of the memory outside the allocator, scaled by the measured allocated-to-reserved ratio,
     since the device holds what the allocator reserves, fragmentation included."""
     fraction = EP_BUDGET_FRACTION if ep_group_size > 1 else DENSE_BUDGET_FRACTION
+    if exact_cache and ep_group_size == 1:
+        fraction = (1 + fraction) / 2
     device_share = int(total_device_bytes * fraction) - step.non_torch_bytes
     return device_share * step.peak // max(step.reserved_peak, step.peak)
 

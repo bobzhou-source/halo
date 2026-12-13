@@ -10,7 +10,7 @@ from peft.tuners.lora.layer import Linear as LoraLinear
 from torch import nn
 
 from halo.env import env_flag
-from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.gradient_checkpointing import active_recompute_scope, patch_layer_forward, scoped_checkpoint_func
 
 # The forward PEFT ships, before patch_peft_lora_linear replaces it.
 UPSTREAM_LORA_LINEAR_FORWARD = LoraLinear.forward
@@ -29,11 +29,18 @@ class _FusedLoraLinear(torch.autograd.Function):
     checkpoint recompute replays its mask."""
 
     @staticmethod
-    def forward(ctx, x, weight, bias, lora_a, lora_b, scaling: float, dropout_p: float):
-        out = F.linear(x, weight, bias)
+    def forward(ctx, x, weight, bias, lora_a, lora_b, scaling: float, dropout_p: float, slot):
+        # Draw even on replay: backward needs the dropped input for dA, and the next adapter needs its own mask.
         dropped, mask = torch.native_dropout(x, dropout_p, True) if dropout_p > 0 else (x, None)
-        rank = F.linear(dropped, lora_a)
-        out.view(-1, out.shape[-1]).addmm_(rank.view(-1, rank.shape[-1]), lora_b.t(), alpha=scaling)
+        if slot:
+            out, rank = slot["projection"]
+        else:
+            out = F.linear(x, weight, bias)
+            rank = F.linear(dropped, lora_a)
+            out.view(-1, out.shape[-1]).addmm_(rank.view(-1, rank.shape[-1]), lora_b.t(), alpha=scaling)
+            if slot is not None:
+                # A reference to the returned tensor itself would keep the checkpoint graph alive.
+                slot["projection"] = out.detach(), rank
         ctx.save_for_backward(weight, lora_a, lora_b, dropped, mask, rank)
         ctx.scaling, ctx.dropout_p = scaling, dropout_p
         return out
@@ -57,7 +64,7 @@ class _FusedLoraLinear(torch.autograd.Function):
             else:
                 grad_x.addcmul_(grad_dropped, mask.reshape(grad_x.shape), value=1.0 / (1.0 - ctx.dropout_p))
             grad_x = grad_x.view(*grad_out.shape[:-1], weight.shape[1])
-        return grad_x, None, None, grad_a, grad_b, None, None
+        return grad_x, None, None, grad_a, grad_b, None, None, None
 
 
 def _has_hooks(module: nn.Module) -> bool:
@@ -80,7 +87,9 @@ def _fused_adapter(layer: LoraLinear, x: torch.Tensor) -> str | None:
     if not all(type(m) is nn.Linear and not _has_hooks(m) for m in (base, lora_a, lora_b)) or lora_b.bias is not None:
         return None
     dropout = layer.lora_dropout[name]
-    if type(dropout) not in (nn.Dropout, nn.Identity) or (type(dropout) is nn.Dropout and dropout.p >= 1):
+    if type(dropout) not in (nn.Dropout, nn.Identity) or _has_hooks(dropout) or lora_a.bias is not None:
+        return None
+    if type(dropout) is nn.Dropout and (dropout.p >= 1 or dropout.inplace):
         return None
     tensors = [x, base.weight, lora_a.weight, lora_b.weight] + ([] if base.bias is None else [base.bias])
     if not all(type(t) in _PLAIN_TYPES and t.dtype == x.dtype for t in tensors):
@@ -99,9 +108,46 @@ def _lora_linear_forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor
         return UPSTREAM_LORA_LINEAR_FORWARD(self, x, *args, **kwargs)
     base, dropout = self.base_layer, self.lora_dropout[name]
     dropout_p = dropout.p if type(dropout) is nn.Dropout and dropout.training else 0.0
+    scope = active_recompute_scope() if self.__dict__.get("_halo_cache_projection") else None
+    slot = scope.slot(self, "projection") if scope is not None and scope.grad_enabled else None
     return _FusedLoraLinear.apply(
-        x, base.weight, base.bias, self.lora_A[name].weight, self.lora_B[name].weight, self.scaling[name], dropout_p
+        x,
+        base.weight,
+        base.bias,
+        self.lora_A[name].weight,
+        self.lora_B[name].weight,
+        self.scaling[name],
+        dropout_p,
+        slot,
     )
+
+
+def plan_projection_replay(layers: list[nn.Module], tokens: int, budget: int) -> tuple[list[LoraLinear], int]:
+    """Keep projection outputs and rank activations within the spare bytes of a fixed-shape decoder. Each projection
+    runs once per layer on all tokens. Wider inputs save more multiply-adds per byte of output."""
+    candidates = []
+    for layer in layers:
+        if not layer.gradient_checkpointing:
+            continue
+        for module in layer.modules():
+            if type(module) is not LoraLinear or type(module.base_layer) is not nn.Linear:
+                continue
+            weight = module.base_layer.weight
+            name = _fused_adapter(module, weight)
+            if name is not None:
+                rank = module.lora_A[name].out_features
+                size = tokens * (module.out_features + rank) * weight.element_size()
+                candidates.append((module.in_features, size, layer, module))
+
+    used = 0
+    selected = []
+    for _, size, layer, module in sorted(candidates, key=lambda item: item[0], reverse=True):
+        if used + size <= budget:
+            layer._gradient_checkpointing_func = scoped_checkpoint_func(layer._gradient_checkpointing_func)
+            module._halo_cache_projection = True
+            selected.append(module)
+            used += size
+    return selected, used
 
 
 def patch_peft_lora_linear() -> None:

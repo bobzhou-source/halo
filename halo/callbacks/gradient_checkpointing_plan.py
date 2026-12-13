@@ -36,6 +36,7 @@ from halo.models.gradient_checkpointing_plan import (
     resolve_policy,
 )
 from halo.models.introspection.loops import is_looped
+from halo.models.lora_linear import plan_projection_replay, uses_fused_lora_linear
 from halo.runtime.consensus import (
     DeferredRankFailure,
     barrier_on_exit,
@@ -301,6 +302,7 @@ class GradientCheckpointingPlanCallback(TrainerCallback):
         self.reader = reader
         self.plan: GradientCheckpointingPlan | None = None
         self._steps_begun = 0
+        self._cached_projections = []
         self._probe: StepMemoryProbe | None = None
 
     def on_step_begin(self, args, state, control, model=None, **kwargs):
@@ -327,6 +329,30 @@ class GradientCheckpointingPlanCallback(TrainerCallback):
         self.plan = GradientCheckpointingPlan(every_n_layers=every_n, fingerprint=self.context.fingerprint)
         agree_plan(self.plan)
         apply_checkpointing_policy(model, every_n)
+        inputs = self.context.fingerprint
+        if (
+            every_n
+            and not self.floor_index
+            and predicted <= budget
+            and inputs.get("world_size") == 1
+            and inputs.get("model_type") == "muse_glimmer_text"
+            and inputs.get("max_length")
+            and uses_fused_lora_linear()
+        ):
+            tokens = inputs["max_length"] * inputs["per_device_train_batch_size"]
+            # Unlike a whole layer's saved set, these two dense tensors have known sizes. With no extrapolated
+            # layers, reserve half the usual cushion for variation and keep the measured fragmentation penalty.
+            if every_n == 1:
+                budget = plan_budget_bytes(
+                    world, self.total_device_bytes, self.context.ep_group_size, exact_cache=True
+                )
+            self._cached_projections, used = plan_projection_replay(plan_layers(model), tokens, budget - predicted)
+            predicted += used
+            logger.info(
+                "Checkpoint replay retains %d LoRA projections (%.2f GiB).",
+                len(self._cached_projections),
+                used / 2**30,
+            )
         save_gradient_checkpointing_plan(args.output_dir, self.plan)
         if is_global_main_process():
             gib = 2**30
@@ -343,6 +369,9 @@ class GradientCheckpointingPlanCallback(TrainerCallback):
             )
 
     def on_train_end(self, args, state, control, **kwargs):
+        for projection in self._cached_projections:
+            del projection._halo_cache_projection
+        self._cached_projections.clear()
         if self.plan is not None:
             save_gradient_checkpointing_plan(args.output_dir, replace(self.plan, finished=True))
 

@@ -56,6 +56,21 @@ def test_centered_norm_matches_upstream(width: int, dtype: torch.dtype) -> None:
         assert error <= bound, f"{name} at width {width}, {dtype}: {error:.3g} over {bound:.3g}"
 
 
+def test_weightless_head_norm() -> None:
+    norm = modeling_muse_glimmer.MuseGlimmerRMSNorm(with_scale=False).cuda()
+    for heads in (2, 32):
+        x = torch.randn(2, 193, heads, 128, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+        upstream = muse_glimmer.UPSTREAM_RMS_NORM_FORWARD(norm, x.transpose(1, 2))
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            actual = norm(x.transpose(1, 2))
+        grad = torch.randn_like(upstream)
+        assert actual.dtype == upstream.dtype
+        assert fro_rel_err(actual, upstream) < FLOORS[x.dtype]
+        dx = torch.autograd.grad(actual, x, grad)[0]
+        ref = torch.autograd.grad(upstream, x, grad)[0]
+        assert fro_rel_err(dx, ref) < FLOORS[x.dtype]
+
+
 def _model_loss_and_grads(model, input_ids, probe) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     """A loss along a fixed direction: the final norm makes the squared mean nearly input-free, so its gradients
     would be cancellation noise."""
@@ -99,6 +114,7 @@ def test_the_tiny_model_takes_the_kernels_and_lands_on_upstream() -> None:
 def run(ctx) -> dict:
     apply_muse_glimmer_patches()
     checks: dict[str, bool] = {}
+    record_check(checks, "weightless_head_norm", test_weightless_head_norm)
     for width in WIDTHS:
         for dtype in FLOORS:
             record_check(

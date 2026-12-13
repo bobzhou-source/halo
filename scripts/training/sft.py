@@ -65,6 +65,7 @@ from halo.entrypoints.script import (
     with_distributed_teardown,
 )
 from halo.model_loading.dtype import resolve_quantization_config, resolve_training_dtype
+from halo.model_loading.frozen_head import install_frozen_head_loss
 from halo.model_loading.parallel.loader import resolve_policy_attn_implementation
 from halo.model_loading.parallel.model_source import probe_checkpoint
 from halo.model_loading.parallel.peft_setup import configure_adapter_training
@@ -548,6 +549,29 @@ def main():
         callbacks=callbacks,
         **distributed_trainer_kwargs(args, parallelism_config, dataset_presharded=dataset_presharded),
     )
+    if (
+        not is_vlm
+        and not args.tree_packing
+        and args.mtp_loss_weight == 0
+        and parallelism_config.world_size == 1
+        and not parallelism_config.has_custom_parallelism
+        and sft_config.n_gpu == 1
+        and sft_config.bf16
+        and not trainer.is_model_parallel
+        and not trainer.is_fsdp_enabled
+        and not trainer.is_deepspeed_enabled
+        and not sft_config.torch_compile
+        and sft_config.loss_type == "nll"
+        and not sft_config.use_liger_kernel
+        and not trainer.aux_loss_enabled
+        and trainer.label_smoother is None
+        and trainer.compute_loss_func is None
+    ):
+        metrics = trainer._loss_metrics["train"]
+        if install_frozen_head_loss(
+            trainer.model, record_entropy=lambda total, count: metrics.fraction("entropy", total, count)
+        ):
+            logger.info("Using chunked frozen-head loss for Muse Glimmer SFT.")
     run_trainer(trainer, context, method_name="SFT", extra_start_log=[f"modality: {'vlm' if is_vlm else 'text'}"])
 
 

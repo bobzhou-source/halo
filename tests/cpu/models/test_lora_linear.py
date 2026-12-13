@@ -9,7 +9,7 @@ from peft.tuners.lora.layer import Linear as LoraLinear
 from torch import nn
 from torch.utils.checkpoint import checkpoint
 
-from halo.models.lora_linear import patch_peft_lora_linear
+from halo.models.lora_linear import patch_peft_lora_linear, plan_projection_replay
 
 IN, OUT, RANK, ALPHA = 24, 40, 4, 8
 P = 0.25
@@ -21,9 +21,9 @@ def fused(monkeypatch):
     monkeypatch.setenv("HALO_LORA_FUSED_LINEAR", "1")
 
 
-def _layer(dtype: torch.dtype, dropout: float = 0.0) -> LoraLinear:
+def _layer(dtype: torch.dtype, dropout: float = 0.0, shape: tuple[int, int] = (IN, OUT)) -> LoraLinear:
     torch.manual_seed(0)
-    base = nn.Linear(IN, OUT, bias=True, dtype=dtype).requires_grad_(False)
+    base = nn.Linear(*shape, bias=True, dtype=dtype).requires_grad_(False)
     layer = LoraLinear(
         base, "default", LoraConfig(r=RANK, lora_alpha=ALPHA, lora_dropout=dropout), r=RANK, lora_alpha=ALPHA
     )
@@ -84,6 +84,40 @@ def test_checkpoint_recompute_replays_the_mask(monkeypatch):
         x.grad = None
         layer.zero_grad(set_to_none=True)
     torch.testing.assert_close(grads[0], grads[1], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("reentrant", [False, True])
+def test_projection_replay_keeps_the_widest_input_and_replays_dropout(monkeypatch, reentrant):
+    first = _layer(torch.float32, dropout=P)
+    second = _layer(torch.float32, dropout=P, shape=(OUT, IN))
+    block = nn.Sequential(first, nn.Tanh(), second)
+    block.gradient_checkpointing = True
+    block._gradient_checkpointing_func = checkpoint
+    x = torch.randn(7, IN, requires_grad=True)
+
+    def run():
+        torch.manual_seed(7)
+        block.zero_grad(set_to_none=True)
+        x.grad = None
+        outputs = [block._gradient_checkpointing_func(block, x * factor, use_reentrant=reentrant) for factor in (1, 2)]
+        sum(y.square().sum() for y in outputs).backward()
+        return outputs, x.grad, [p.grad for p in block.parameters() if p.requires_grad], torch.rand(4)
+
+    reference = run()
+    cost = len(x) * (IN + RANK) * x.element_size()
+    assert plan_projection_replay([block], len(x), cost - 1) == ([], 0)
+    assert plan_projection_replay([block], len(x), cost) == ([second], cost)
+    calls = []
+    linear = F.linear
+
+    def record(t, weight, bias=None):
+        if weight is second.base_layer.weight:
+            calls.append(t.shape)
+        return linear(t, weight, bias)
+
+    monkeypatch.setattr(F, "linear", record)
+    torch.testing.assert_close(run(), reference, rtol=0, atol=0)
+    assert len(calls) == 2
 
 
 def test_eval_mode_skips_dropout(monkeypatch):

@@ -40,10 +40,13 @@ Reward modelling and classification build `MuseGlimmerForSequenceClassification`
 
 ## Kernels
 
-`HALO_MUSE_GLIMMER_KERNELS` (on by default, [Environment variables](../reference/configuration-reference.md#environment-variables)) replaces two text-decoder forwards at load (`halo/models/families/muse_glimmer.py`):
+`HALO_MUSE_GLIMMER_KERNELS` (on by default, [Environment variables](../reference/configuration-reference.md#environment-variables)) replaces three text-decoder forwards at load (`halo/models/families/muse_glimmer.py`):
 
 - **Sandwich norms.** Each layer's four `1 + w` centered RMS norms run on `grouped_rms_norm`, one launch a direction. Upstream's copies the row to fp32, squares, reduces, scales and casts back in some ten launches, and its graph holds the fp32 copies; the kernel also computes in fp32 and holds the input and one fp32 scale a row.
 - **SwiGLU.** The MLP's `silu(gate) * up` runs on the fused GLU combine (`halo/kernels/fused_glu.py`).
+- **Query and key norms.** PyTorch normalizes the heads in the projection's contiguous layout before the query scale and rotary embedding.
+
+On one GPU, text SFT with a frozen bf16 output head and Liger off can also use a chunked loss. The SFT script installs it on the training instance for ordinary next-token prediction. Only positions with a supervised next token reach the head. Each chunk applies the model's multiplier and cap before the fp32 loss, records accuracy and entropy and computes the hidden gradient. Backward needs that gradient instead of the vocabulary planes. Evaluation and generation keep the model's logits. `HALO_MUSE_GLIMMER_KERNELS=0` disables this path too.
 
 A call the kernels cannot take (a DTensor or another tensor subclass, a CPU tensor, a dtype other than bf16, fp16 or fp32) runs upstream's forward, and `HALO_MUSE_GLIMMER_KERNELS=0` runs it everywhere. `tests/gpu/kernels/test_muse_glimmer_kernels.py` compares the norm with upstream's forward and backward, and the tiny model's loss and gradients with the knob off. On one H200 the LoRA recipe's reference row at 8,192 tokens (`muse-glimmer-30b-sft-lora-1gpu`, every layer checkpointed) went from 2,445 to 2,954 tokens per second at the same 84.7 GiB peak.
 

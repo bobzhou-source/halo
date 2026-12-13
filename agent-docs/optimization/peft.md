@@ -364,8 +364,8 @@ replaces that forward at load with one autograd node behind `HALO_LORA_FUSED_LIN
 - scales the rank-wide gradients instead of the output gradient
 - applies the mask while it adds the adapter's input gradient
 
-It saves the tensors upstream's graph saves (the dropout output, its mask and the rank-wide activation), so peak
-memory does not change. It draws the dropout mask through `native_dropout`, as `nn.Dropout` does on CUDA, so a
+The backward needs the dropout output, its mask and the rank-wide activation, as in PEFT.
+It draws the dropout mask through `native_dropout`, as `nn.Dropout` does on CUDA, so a
 checkpoint recompute replays the same mask. A power-of-two scaling (the usual `lora_alpha = 2r`) gives the adapters
 bitwise upstream's gradients. The output and the input gradient round once where upstream rounds twice. On one
 H200, the Muse Glimmer LoRA reference row (`muse-glimmer-30b-sft-lora-1gpu`, r=64 on all seven projections, one
@@ -376,6 +376,12 @@ A call the node cannot match runs PEFT's forward. That covers several active ada
 merged or disabled adapter, a quantized or FSDP-wrapped `Linear`, a DTensor, a trainable base, a hook on the base or
 an adapter, mixed dtypes and extra forward arguments. `tests/cpu/models/test_lora_linear.py` compares the node with
 PEFT's forward.
+
+For single-GPU Muse Glimmer, the [checkpointing plan](../training-methods/callbacks.md#gradientcheckpointingplancallback)
+can keep a projection's output and rank-wide activation until that layer's backward. Replay draws dropout again
+to reconstruct the input for the adapter gradient and keep the following masks in sequence. It skips all three
+matrix products. The plan spends the spare bytes on the widest inputs first because they save the most work per
+output element. The cache belongs to one checkpoint invocation, so two micro-batches never share activations.
 
 ## Reference model handling
 
