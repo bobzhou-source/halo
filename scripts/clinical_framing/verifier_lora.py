@@ -22,6 +22,9 @@ from typing import Any
 
 import torch
 
+from scripts.clinical_framing.evaluate import build_mmlu_user_text
+from scripts.clinical_framing.framing import LETTERS
+
 ASSISTANT_PREFIX = "<|im_start|>assistant\n"
 # Mamba out_proj is fused into the scan kernel, which PEFT refuses to wrap; experts stay frozen (a light adapter).
 LORA_TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj", "in_proj")
@@ -157,21 +160,53 @@ def _gsm8k_correct(text: str, gold: str) -> bool:
     return bool(numbers) and numbers[-1].replace(",", "").rstrip(".") == gold
 
 
-def replay(args: argparse.Namespace) -> dict[str, Any]:
-    """The base model's own replies to GSM8K-train and Tulu-3 persona instruction prompts (never GSM8K test or IFEval
-    prompts), thinking on for :data:`REPLAY_THINKING_SHARE` of rows; truncated, unclosed and wrong GSM8K replies drop."""
+def _mcq_correct(text: str, gold: str) -> bool:
+    final = text.split("</think>")[-1].strip()
+    return final[:1] == gold and (len(final) == 1 or not final[1].isalnum())
+
+
+def _replay_items(kinds: Sequence[str], per_source: int, seed: int) -> list[dict[str, Any]]:
     from datasets import load_dataset  # noqa: PLC0415
+
+    items: list[dict[str, Any]] = []
+    if "gsm8k" in kinds:
+        gsm = load_dataset("openai/gsm8k", "main", split="train").shuffle(seed=seed).select(range(per_source))
+        items += [
+            {
+                "kind": "gsm8k",
+                "prompt": row["question"],
+                "gold": row["answer"].split("####")[-1].strip().replace(",", ""),
+            }
+            for row in gsm
+        ]
+    if "instruction" in kinds:
+        persona = load_dataset("allenai/tulu-3-sft-personas-instruction-following", split="train")
+        items += [
+            {"kind": "instruction", "prompt": row["prompt"], "gold": None}
+            for row in persona.shuffle(seed=seed).select(range(per_source))
+        ]
+    if "mcq" in kinds:
+        # MMLU's auxiliary_train split (ARC, MCTest, OpenBookQA, RACE): no MMLU test question.
+        auxiliary = load_dataset("cais/mmlu", "auxiliary_train", split="train").shuffle(seed=seed)
+        for row in auxiliary:
+            row = row.get("train", row)
+            if len(row["choices"]) != 4 or len(row["question"]) > 1500:
+                continue
+            prompt = build_mmlu_user_text(row["question"], row["choices"])
+            items.append({"kind": "mcq", "prompt": prompt, "gold": LETTERS[int(row["answer"])]})
+            if sum(item["kind"] == "mcq" for item in items) == per_source:
+                break
+    return items
+
+
+def replay(args: argparse.Namespace) -> dict[str, Any]:
+    """The base model's own replies to GSM8K-train, Tulu-3 persona instruction and MMLU auxiliary-train prompts
+    (never GSM8K test, IFEval or MMLU test prompts), thinking on for :data:`REPLAY_THINKING_SHARE` of rows;
+    truncated, unclosed and wrong GSM8K or multiple-choice replies drop."""
     from vllm import LLM, SamplingParams  # noqa: PLC0415
 
     rng = random.Random(args.seed)
-    gsm = load_dataset("openai/gsm8k", "main", split="train").shuffle(seed=args.seed).select(range(args.per_source))
-    persona = load_dataset("allenai/tulu-3-sft-personas-instruction-following", split="train")
-    persona = persona.shuffle(seed=args.seed).select(range(args.per_source))
-    items = [
-        {"kind": "gsm8k", "prompt": row["question"], "gold": row["answer"].split("####")[-1].strip().replace(",", "")}
-        for row in gsm
-    ]
-    items += [{"kind": "instruction", "prompt": row["prompt"], "gold": None} for row in persona]
+    items = _replay_items(args.kinds.split(","), args.per_source, args.seed)
     for item in items:
         item["thinking"] = rng.random() < REPLAY_THINKING_SHARE
     llm = LLM(
@@ -193,7 +228,8 @@ def replay(args: argparse.Namespace) -> dict[str, Any]:
         for item in items
     ]
     outputs = llm.generate(prompts, SamplingParams(temperature=0.6, top_p=0.95, max_tokens=6144, seed=args.seed))
-    kept = {"gsm8k": 0, "instruction": 0}
+    checks = {"gsm8k": _gsm8k_correct, "mcq": _mcq_correct}
+    kept = dict.fromkeys(args.kinds.split(","), 0)
     with Path(args.out).open("w", encoding="utf-8") as handle:
         for item, output in zip(items, outputs, strict=True):
             completion = output.outputs[0]
@@ -202,7 +238,7 @@ def replay(args: argparse.Namespace) -> dict[str, Any]:
             if truncated or closed != item["thinking"]:
                 continue
             reply = ("<think>\n" if item["thinking"] else "<think></think>") + completion.text
-            if item["kind"] == "gsm8k" and not _gsm8k_correct(completion.text, item["gold"]):
+            if item["kind"] in checks and not checks[item["kind"]](completion.text, item["gold"]):
                 continue
             kept[item["kind"]] += 1
             row = {
@@ -234,6 +270,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     replaying = sub.add_parser("replay")
     replaying.add_argument("--model", required=True)
     replaying.add_argument("--out", required=True)
+    replaying.add_argument("--kinds", default="gsm8k,instruction,mcq")
     replaying.add_argument("--per-source", type=int, default=900)
     replaying.add_argument("--max-reply-tokens", type=int, default=3500)
     replaying.add_argument("--max-num-seqs", type=int, default=512)

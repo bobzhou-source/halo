@@ -67,6 +67,9 @@ stress items, 7 framings, mean over 3 seeds (100 items per seed); GSM8K and IFEv
 | 2B EMA (GRPO) | 0.783 | 0.687 | 0.258 | 0.004 | 0.149 | 0.830 | 3.91 s | 0.948 | 0.882 |
 | W3 Stage 1 (verified SFT + replay, EMA) | 0.741 | 0.633 | 0.043 | 0 | 0.109 | 0.876 | 1.24 s | 0.796 | 0.847 |
 | W3 Stage 2 (Dr. GRPO on Stage 1, EMA) | 0.744 | 0.650 | 0.043 | 0 | 0.107 | 0.877 | 1.00 s | 0.808 | 0.845 |
+| W3b Stage 1b (SFT, 1,600 replay rows, EMA) | 0.791 | 0.770 | 0.040 | 0 | 0.059 | 0.901 | 1.45 s | 0.916 | 0.843 |
+| W3b round 1 (Dr. GRPO on Stage 1b, EMA) | 0.788 | 0.757 | 0.037 | 0 | 0.062 | 0.900 | 1.41 s | 0.932 | 0.833 |
+| W3b round 2 (Dr. GRPO on round 1, EMA) | 0.765 | 0.737 | 0.034 | 0 | 0.085 | 0.908 | 1.40 s | 0.920 | 0.827 |
 
 Wave 3 trains on 4,454 programmatically verified rows (every quote an exact, whitespace-normalized span of the
 context, at least 40 characters; train splits only; HealthContradict excluded for lack of a clean split; the
@@ -79,6 +82,19 @@ misses its own targets (fabricated < 2%, ECE < 0.08, mean ≥ 0.82). A first Sta
 for `Evidence: none` on undecidable items collapsed to abstaining (mean 0.569). Adapter, data and evals:
 private `bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3`; code `scripts/clinical_framing/verified_sft.py`,
 `verifier_lora.py`, `verifier_grpo.py`. Trained and evaluated on one Colab RTX PRO 6000 (96 GB).
+
+Wave 3b keeps the Wave 3 rows and writes the option binding definition-first. 40% of items gain a misaligned
+training render that swaps the definitions or flips the polarity on training-only names. Replay grows to 1,600
+rows: 650 from GSM8K-train, 650 from Tulu-3 and 300 from MMLU `auxiliary_train`. Each Dr. GRPO round samples
+1,400 prompts x 8 on fresh train items and training-only framings, 200 of them GSM8K-train, with a KL penalty
+of 0.015 and lr 5e-6 then 3.5e-6.
+
+Round 1 is the W3b adapter, `w3b/` in the private repo at commit `70203cc0`. It beats 2B EMA on the 7-framing
+mean, the worst framing, fabricated quotes, calibration, BSRA and latency. It trails 2B EMA on GSM8K, on IFEval
+(0.833 against 0.882) and on think-off MMLU (0.758 against 0.768), so it is not the flagship. The RL rounds
+moved nothing beyond seed noise at these learning rates, and round 2 lost 2 points of mean. The IFEval gap is
+the base model's own long thinking on counting constraints: 57 of 490 replies run out of tokens, against 62
+for the base and 28 for 2B EMA. A replay set filtered to short thinking did not change that (IFEval 0.825).
 
 ## How to reproduce
 

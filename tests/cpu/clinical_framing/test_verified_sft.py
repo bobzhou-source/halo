@@ -1,11 +1,12 @@
 import pytest
 
-from scripts.clinical_framing.framing import Example, render
+from scripts.clinical_framing.framing import TEST_ADVERSARIAL_TAG_SET, Example, render
 from scripts.clinical_framing.reasoning import MIN_QUOTE_CHARS, is_grounded, parse_reply
 from scripts.clinical_framing.verified_sft import (
     TRAIN_QUOTE_MIN_CHARS,
     build_reply,
     resolve_confidence,
+    resolve_misaligned_render,
     resolve_renders,
     verify_trace,
     widen_quote,
@@ -80,3 +81,22 @@ def test_short_table_quote_widens_to_grounded_neighbouring_lines():
     assert "Total: 1/9 (11.11%)" in widened and "\n" not in widened
     assert is_grounded(widened, context)
     assert widen_quote(context.strip()[:45], context) == context.strip()[:45]
+
+
+def test_misaligned_render_puts_the_gold_definition_under_the_opposite_training_name():
+    seen = set()
+    for item in range(60):
+        example = Example(**{**_example().__dict__, "uid": f"pqa_artificial:pqa_artificial:{item}:C"})
+        rendered = resolve_misaligned_render(example, "t")
+        seen.add(rendered.framing)
+        assert TEST_ADVERSARIAL_TAG_SET.isdisjoint(rendered.names)
+        assert (
+            rendered.definitions[rendered.gold_index]
+            == "The provided evidence supports answering yes to the question."
+        )
+        positive = {"TRUE", "PASS", "ACCEPT", "POSITIVE", "VALID", "SUPPORTED", "CONFIRMED", "AGREES"}
+        assert rendered.names[rendered.gold_index] not in positive
+        reply = build_reply(rendered, example, {"quote": "Mortality was significantly lower", "reasoning": "r."}, 0.85)
+        binding = reply.split("Option_Binding:")[1].split("\n")[0]
+        assert f"definition of option {rendered.letters[rendered.gold_index]};" in binding
+    assert seen == {"train_definition_swapped", "train_polarity_flipped"}

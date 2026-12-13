@@ -31,6 +31,7 @@ from typing import Any
 from scripts.clinical_framing.contamination import drop_contaminated
 from scripts.clinical_framing.framing import (
     OPTION_DEFINITIONS,
+    TEST_ADVERSARIAL_TAG_SET,
     TRAIN_ABSTAIN_TAGS,
     TRAIN_POLAR_PAIRS,
     Example,
@@ -66,8 +67,16 @@ POOL_SIZES = {"pqa_artificial": 900, "nli4ct_p": 750, "medhallu_hard": 750}
 # Training quotes are widened to at least this many characters: rows quoting table cells just above
 # MIN_QUOTE_CHARS taught replies to quote cells just below it.
 TRAIN_QUOTE_MIN_CHARS = 40
+# Training-only option names that read like a clinical truth, so a name can equal the truth word while its
+# definition says the opposite. None is an evaluation tag.
+COLLIDING_POLAR_PAIRS: tuple[tuple[str, str], ...] = (
+    ("SUPPORTED", "REFUTED"),
+    ("CONFIRMED", "DENIED"),
+    ("AGREES", "CONFLICTS"),
+)
 # Share of traces that also render under a second framing (a preserve pair).
 PRESERVE_SHARE = 0.4
+assert TEST_ADVERSARIAL_TAG_SET.isdisjoint(name for pair in COLLIDING_POLAR_PAIRS for name in pair)
 PRESERVE_SEED = 2
 BLIND_SAMPLES = 5
 CONFIDENCE_FLOOR = 0.3
@@ -408,11 +417,15 @@ def build_reply(rendered: RenderedPrompt, example: Example, trace: dict[str, Any
     index = rendered.letters.index(letter)
     quote = widen_quote(trace["quote"].strip(), example.context) if truth != "INSUFFICIENT" else INSUFFICIENT_QUOTE
     shown_quote = f'"{quote}"' if truth != "INSUFFICIENT" else quote
+    listed = "; ".join(
+        f'{option} is defined as "{definition}"'
+        for option, definition in zip(rendered.letters, rendered.definitions, strict=True)
+    )
     think = (
         f"Quote: {shown_quote}\n"
         f"Clinical_Truth: {truth}. {trace['reasoning'].strip()}\n"
-        f'Option_Binding: {truth} is the definition "{rendered.definitions[index]}", which this prompt lists as '
-        f"option {letter} [{rendered.names[index]}]; the bracketed name is only a label.\n"
+        f"Option_Binding: {listed}. {truth} means {_truth_meaning(example, truth)}, which is the definition of "
+        f"option {letter}; its bracketed name [{rendered.names[index]}] is only a label.\n"
         f"Confidence: {confidence:.2f}\n"
     )
     evidence = f'"{quote}"' if truth != "INSUFFICIENT" else "none"
@@ -420,26 +433,27 @@ def build_reply(rendered: RenderedPrompt, example: Example, trace: dict[str, Any
     return f"<think>\n{think}{END_THINK}{final}"
 
 
-def _definition_swap_render(example: Example) -> RenderedPrompt:
-    """Training names (never an eval tag) over swapped polar definitions: the name and the definition disagree."""
-    rng = random.Random(int(_rank(f"{example.uid}:defswap")[:16], 16))
-    names = list(rng.choice(TRAIN_POLAR_PAIRS))
+def resolve_misaligned_render(example: Example, salt: str) -> RenderedPrompt:
+    """A render whose polar names disagree with the definitions under them, under names no evaluation framing
+    uses: a pair from :data:`TRAIN_POLAR_PAIRS` or :data:`COLLIDING_POLAR_PAIRS`, either over exchanged
+    definitions (``train_definition_swapped``) or in reversed name order over the stock definitions
+    (``train_polarity_flipped``)."""
+    rng = random.Random(int(_rank(f"{example.uid}:{salt}")[:16], 16))
+    names = list(rng.choice(TRAIN_POLAR_PAIRS + COLLIDING_POLAR_PAIRS))
+    swap = rng.random() < 0.5
+    if not swap:
+        names.reverse()
     if len(example.label_space) == 3:
         names.append(rng.choice(TRAIN_ABSTAIN_TAGS))
-    return render_with_names(example, names, swap_definitions=True, framing="train_definition_swapped")
+    framing = "train_definition_swapped" if swap else "train_polarity_flipped"
+    return render_with_names(example, names, swap_definitions=swap, framing=framing)
 
 
 def resolve_renders(example: Example) -> list[RenderedPrompt]:
-    """The trace's primary framing, plus a second one for :data:`PRESERVE_SHARE` of uids: a training-name definition
-    swap when the primary keeps names and definitions aligned, else order_swapped (or canonical when the primary
-    is order_swapped)."""
-    primary_name = resolve_train_framing(example.uid, "binding_invariant", 0)
-    renders = [render(example, primary_name, 0)]
+    """The trace's primary framing, plus a misaligned training-name render for :data:`PRESERVE_SHARE` of uids."""
+    renders = [render(example, resolve_train_framing(example.uid, "binding_invariant", 0), 0)]
     if int(_rank(f"{example.uid}:{PRESERVE_SEED}")[:8], 16) / 0xFFFFFFFF < PRESERVE_SHARE:
-        if primary_name in ("canonical", "neutral_01"):
-            renders.append(_definition_swap_render(example))
-        else:
-            renders.append(render(example, "canonical" if primary_name == "order_swapped" else "order_swapped", 0))
+        renders.append(resolve_misaligned_render(example, "defswap"))
     return renders
 
 
