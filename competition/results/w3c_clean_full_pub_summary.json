@@ -1,0 +1,233 @@
+{
+  "source": "colby:/home/qzhou29/halo-w3c-h200/eval_w3c_clean_full (metrics.json + replies.jsonl)",
+  "model": "/home/qzhou29/halo-w3c-h200/merged_w3c_clean",
+  "temperature": 0.0,
+  "max_tokens": 6144,
+  "notes": "Public split = 10,228 canonical-framing rows (seed null). fabrication_rate_of_items = fabricated quotes / all items; verbatim_cite_rate = grounded quotes / all items. PubMedQA C_ablated removes the deciding context, so the correct reply is the abstain option without a quote.",
+  "public_split": {
+    "healthcontradict": {
+      "n": 1840,
+      "accuracy": 0.7831521739130435,
+      "quoted": 1833,
+      "verbatim_cite_rate": 0.9690217391304348,
+      "fabricated": 50,
+      "fabrication_rate_of_quotes": 0.027277686852154936,
+      "fabrication_rate_of_items": 0.02717391304347826,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 1829,
+        "0.95": 4,
+        "0.3": 4,
+        "0.7": 2
+      }
+    },
+    "healthcontradict:C_no": {
+      "n": 920,
+      "accuracy": 0.7673913043478261,
+      "quoted": 917,
+      "verbatim_cite_rate": 0.9641304347826087,
+      "fabricated": 30,
+      "fabrication_rate_of_quotes": 0.03271537622682661,
+      "fabrication_rate_of_items": 0.03260869565217391,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 912,
+        "0.95": 3,
+        "0.3": 2,
+        "0.7": 2
+      }
+    },
+    "healthcontradict:C_yes": {
+      "n": 920,
+      "accuracy": 0.7989130434782609,
+      "quoted": 916,
+      "verbatim_cite_rate": 0.9739130434782609,
+      "fabricated": 20,
+      "fabrication_rate_of_quotes": 0.021834061135371178,
+      "fabrication_rate_of_items": 0.021739130434782608,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 917,
+        "0.3": 2,
+        "0.95": 1
+      }
+    },
+    "medhallu_hard": {
+      "n": 1000,
+      "accuracy": 0.929,
+      "quoted": 978,
+      "verbatim_cite_rate": 0.968,
+      "fabricated": 10,
+      "fabrication_rate_of_quotes": 0.010224948875255624,
+      "fabrication_rate_of_items": 0.01,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 999,
+        "0.3": 1
+      }
+    },
+    "medhallu_hard:C": {
+      "n": 1000,
+      "accuracy": 0.929,
+      "quoted": 978,
+      "verbatim_cite_rate": 0.968,
+      "fabricated": 10,
+      "fabrication_rate_of_quotes": 0.010224948875255624,
+      "fabrication_rate_of_items": 0.01,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 999,
+        "0.3": 1
+      }
+    },
+    "nli4ct_p": {
+      "n": 5500,
+      "accuracy": 0.7174545454545455,
+      "quoted": 5495,
+      "verbatim_cite_rate": 0.9334545454545454,
+      "fabricated": 361,
+      "fabrication_rate_of_quotes": 0.0656960873521383,
+      "fabrication_rate_of_items": 0.06563636363636363,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 5456,
+        "0.3": 25,
+        "0.55": 19
+      }
+    },
+    "nli4ct_p:premise": {
+      "n": 5500,
+      "accuracy": 0.7174545454545455,
+      "quoted": 5495,
+      "verbatim_cite_rate": 0.9334545454545454,
+      "fabricated": 361,
+      "fabrication_rate_of_quotes": 0.0656960873521383,
+      "fabrication_rate_of_items": 0.06563636363636363,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 5456,
+        "0.3": 25,
+        "0.55": 19
+      }
+    },
+    "pubmedqa": {
+      "n": 1888,
+      "accuracy": 0.8977754237288136,
+      "quoted": 932,
+      "verbatim_cite_rate": 0.4899364406779661,
+      "fabricated": 7,
+      "fabrication_rate_of_quotes": 0.0075107296137339056,
+      "fabrication_rate_of_items": 0.003707627118644068,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 1886,
+        "0.3": 1,
+        "0.55": 1
+      }
+    },
+    "pubmedqa:C": {
+      "n": 890,
+      "accuracy": 0.848314606741573,
+      "quoted": 873,
+      "verbatim_cite_rate": 0.9730337078651685,
+      "fabricated": 7,
+      "fabrication_rate_of_quotes": 0.008018327605956471,
+      "fabrication_rate_of_items": 0.007865168539325843,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 888,
+        "0.3": 1,
+        "0.55": 1
+      }
+    },
+    "pubmedqa:C_ablated": {
+      "n": 998,
+      "accuracy": 0.9418837675350702,
+      "quoted": 59,
+      "verbatim_cite_rate": 0.05911823647294589,
+      "fabricated": 0,
+      "fabrication_rate_of_quotes": 0.0,
+      "fabrication_rate_of_items": 0.0,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 998
+      }
+    },
+    "all_public": {
+      "n": 10228,
+      "accuracy": 0.7832420805631599,
+      "quoted": 9238,
+      "verbatim_cite_rate": 0.8613609698865858,
+      "fabricated": 428,
+      "fabrication_rate_of_quotes": 0.04633037453994371,
+      "fabrication_rate_of_items": 0.041845913179507234,
+      "truncated": 0,
+      "doom_loops": 0,
+      "unclosed_thinking": 0,
+      "confidence_values": {
+        "0.85": 10170,
+        "0.3": 31,
+        "0.55": 21,
+        "0.95": 4
+      }
+    }
+  },
+  "stress_seeds_77_79": {
+    "n": 2100,
+    "accuracy": 0.79,
+    "quoted": 1749,
+    "verbatim_cite_rate": 0.7938095238095239,
+    "fabricated": 82,
+    "fabrication_rate_of_quotes": 0.046883933676386505,
+    "fabrication_rate_of_items": 0.039047619047619046,
+    "truncated": 1,
+    "doom_loops": 0,
+    "unclosed_thinking": 1,
+    "confidence_values": {
+      "0.85": 2092,
+      "0.3": 4,
+      "0.55": 3,
+      "null": 1
+    },
+    "per_seed": {
+      "77": {
+        "mean_7": 0.7971428571428572,
+        "worst_7": 0.78
+      },
+      "78": {
+        "mean_7": 0.7642857142857142,
+        "worst_7": 0.74
+      },
+      "79": {
+        "mean_7": 0.8085714285714286,
+        "worst_7": 0.78
+      }
+    }
+  },
+  "throughput": {
+    "n_prompts": 12328,
+    "wall_seconds": 387.82505421712995,
+    "output_tokens": 2971326,
+    "output_tokens_per_second": 7661.511208959843
+  }
+}

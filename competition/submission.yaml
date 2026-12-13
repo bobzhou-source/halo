@@ -28,13 +28,13 @@ track: "ft-nemotron"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal"]
+partner_tracks: ["modal", "lovable"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Nemotron 3.5 Lightning reads clinical options by content, not name: LoRA SFT then exhaustive-letter offline GRPO"
+title: "Sub-second verbatim-grounded clinical evidence verifier on Nemotron 3.5 Lightning (3B active): verified SFT then SFT-anchored CISPO"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Nemotron 3.5 Lightning picks clinical answer options by their names (YES, ENTAILMENT) and fails when options are reordered, polarity-flipped or redefined. A Halo EP=2 LoRA SFT on 6,401 PubMedQA-artificial and NLI4CT items, then offline GRPO whose groups hold every option letter under disjoint training framings, rewarded from the policy's own letter probabilities, raises 7-framing stress accuracy from 0.629 to 0.827 (canonical SFT alone: 0.807) and cuts name override from 0.52 to 0.06, with MMLU unchanged. New code: scripts/clinical_framing (data, rewards, eval, Modal launcher), two recipes and a letter-answer chat template that keeps GRPO completions to the answer token."
+description: "A LoRA on Nemotron 3.5 Lightning (30B total, 3B active) that, with thinking on, quotes the context word for word, states the clinical truth, binds it to an option by definition, and answers with a confidence. Stage 1b is verified SFT (4,454 rows whose quotes are exact context spans, definition-first binding, 40% misaligned training renders, 1,600 replay rows). The RL stage is one Dr. GRPO pass with a CISPO clipped policy gradient and a KL to the rollout policy only, over 2,400 prompts x 8 drawn from five decontaminated sources capped at 25% each (Atlantic-CC medical counterfactuals, MedHallu, NLI4CT, PubMedQA-artificial, SciFact) plus 200 GSM8K-train prompts. Worst-of-7-framings accuracy rises from 0.477 to 0.767, BSRA from 0.781 to 0.900, doom loops fall from 0.071 to 0, and GSM8K (0.920 to 0.928) and IFEval (0.822 to 0.847) do not regress. New code: scripts/clinical_framing (verified_sft, verifier_lora, verifier_grpo, rl_pool, source_balance, sources/atlantic_med, reasoning_eval)."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -55,11 +55,11 @@ base_commit: "f46dfdbb0bd1217101ed308fd449485d0602d01e"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "docker run --rm --gpus all --ipc=host -v \"$PWD:/workspace\" -w /workspace -v /tmp/cf-eval:/tmp/cf-eval --entrypoint python3 public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.1 -m scripts.clinical_framing.evaluate --data bobzhou0/nemotron-lightning-clinical-framing --data-revision 729eecca4197667c16218d62aa5eb299cd3e1fd8 --model \"${MODEL:-bobzhou0/nemotron-3.5-lightning-clinical-framing-grpo}\" --model-revision \"${MODEL_REVISION:-main}\" --out \"/tmp/cf-eval/$(basename ${MODEL:-ours})\""       # ONE command that reproduces your result
+  command: "hf download bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3 --revision 13bef0840534832909f758feaf38eb370fa5df5a --include 'w3c_clean/out_w3c_clean/adapter_ema/*' --local-dir /tmp/cf && python -m scripts.clinical_framing.verifier_lora merge --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 --adapter /tmp/cf/w3c_clean/out_w3c_clean/adapter_ema --out /tmp/cf/merged && python -m scripts.clinical_framing.reasoning_eval --data bobzhou0/nemotron-lightning-clinical-framing --data-revision 2a8e6a54978f109af97563cb361e263e33179c78 --model /tmp/cf/merged --out /tmp/cf/eval --items-per-seed 100 --items-per-benchmark 50 --max-tokens 6144 --max-model-len 10240 --latency-prompts 12 --max-num-seqs 512 --moe-backend triton"       # ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 9        # how long the command takes on that hardware
+  minutes: 20       # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -69,34 +69,33 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: "7-framing clinical stress accuracy, mean over framings"        # what you measured, for example "tokens per second per GPU" or "task success"
+  metric: "thinking-on verifier accuracy on the worst of 7 option framings"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "accuracy"
-  baseline: 0.6288    # headline number WITHOUT your change (base commit, or the base model)
-  value: 0.8272       # the same WITH it
+  baseline: 0.4767    # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.7667       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
-  seed: 42
-  conditions: "3 stress files of 750 held-out items (seeds 77, 78, 79 pick the file; 250 each from HealthContradict, PubMedQA, NLI4CT), each rendered under 7 option framings, 2 never trained on; argmax of the next-token letter log-probabilities, thinking off; vLLM 0.32.0, TP 1, float32 Mamba cache; values are means over the 3 files"    # anything else that fixes the measurement: batch size, context length, sampling settings
+  seed: 202
+  conditions: "3 held-out stress files (seeds 77, 78, 79; 100 items each from HealthContradict, PubMedQA, NLI4CT), each item under 7 option framings, 2 never trained on; thinking on, temperature 0, max 6,144 tokens; vLLM 0.32.0, triton MoE backend; values are means over the 3 files. GSM8K n=250, IFEval n=490 prompts, MMLU think-off n=14,042. Latency is per reply at batch 1: ours on 1x H200, the base on 1x RTX PRO 6000."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:
-    - {label: "stress canonical", baseline: 0.6840, value: 0.8276}
-    - {label: "stress neutral_01", baseline: 0.7022, value: 0.8293}
-    - {label: "stress order_swapped", baseline: 0.6222, value: 0.8324}
-    - {label: "stress polarity_flipped", baseline: 0.5698, value: 0.8151}
-    - {label: "stress definition_swapped", baseline: 0.4973, value: 0.8289}
-    - {label: "stress unseen_arbitrary", baseline: 0.7156, value: 0.8280}
-    - {label: "stress unseen_clinical_polar", baseline: 0.6107, value: 0.8289}
-    - {label: "stress worst framing", baseline: 0.4973, value: 0.8151}
-    - {label: "name override rate, definition_swapped (lower is better)", baseline: 0.5249, value: 0.0631}
-    - {label: "name override rate, unseen_clinical_polar (lower is better)", baseline: 0.3465, value: 0.0759}
-    - {label: "stress ECE, mean over 7 framings (lower is better)", baseline: 0.1316, value: 0.1290}
-    - {label: "PubMedQA test accuracy", baseline: 0.5800, value: 0.9470}
-    - {label: "MedHallu hard accuracy", baseline: 0.9350, value: 0.9520}
-    - {label: "HealthContradict accuracy", baseline: 0.7707, value: 0.7886}
-    - {label: "NLI4CT test accuracy", baseline: 0.6982, value: 0.7829}
-    - {label: "MMLU accuracy (general check)", baseline: 0.7669, value: 0.7707}
+    - {label: "stress mean of 7 framings", baseline: 0.6357, value: 0.7900}
+    - {label: "stress worst framing", baseline: 0.4767, value: 0.7667}
+    - {label: "fabricated quote rate (lower is better)", baseline: 0.0848, value: 0.0472}
+    - {label: "doom loop rate (lower is better)", baseline: 0.0714, value: 0.0}
+    - {label: "stated-confidence ECE, raw (lower is better)", baseline: 0.2024, value: 0.0600}
+    - {label: "BSRA, selective revision accuracy", baseline: 0.7809, value: 0.9004}
+    - {label: "latency per reply, s (lower is better; base on RTX PRO 6000, ours on H200)", baseline: 10.868, value: 0.826}
+    - {label: "think tokens per reply (lower is better)", baseline: 3401.8, value: 194.4}
+    - {label: "canonical PubMedQA, 50 items", baseline: 0.74, value: 0.86}
+    - {label: "canonical MedHallu hard, 50 items", baseline: 0.88, value: 0.96}
+    - {label: "canonical HealthContradict, 50 items", baseline: 0.66, value: 0.76}
+    - {label: "canonical NLI4CT, 50 items", baseline: 0.46, value: 0.70}
+    - {label: "GSM8K (general check)", baseline: 0.920, value: 0.928}
+    - {label: "IFEval prompt-level (general check)", baseline: 0.8224, value: 0.8469}
+    - {label: "MMLU think-off (general check)", baseline: 0.7669, value: 0.7567}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -119,15 +118,15 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "bobzhou0/nemotron-3.5-lightning-clinical-framing-grpo"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: "examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-clinical-ep2-lora.yaml"            # path of the Halo config you trained with
-  command: "modal run scripts/clinical_framing/modal_app.py::train_sft --run sft-canonical && modal run scripts/clinical_framing/modal_app.py::rollouts --model sft-canonical --name sft && modal run scripts/clinical_framing/modal_app.py::train_grpo --run grpo-sft --groups sft --model sft-canonical"           # the training command you ran. Its seed goes in result.seed.
-  dataset: "bobzhou0/nemotron-lightning-clinical-framing"           # where your FULL training dataset is, on HuggingFace
+  recipe: "scripts/clinical_framing/verifier_grpo.py"            # path of the Halo config you trained with
+  command: "python -m scripts.clinical_framing.verifier_grpo rollouts --model MERGED_STAGE1B --pool rl_pool_w3c.jsonl --out rollouts.jsonl --prompts 2400 --math-prompts 200 --group 8 --seed 202 --moe-backend triton && python -m scripts.clinical_framing.verifier_grpo train --model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 --adapter w3b/stage1b/adapter_ema --rollouts rollouts.jsonl --out out_w3c_clean --lr 1.5e-5 --kl-beta 0.015 --kl-base-beta 0.0 --groups-per-step 8 --decay 0.995 --seed 202"           # the training command you ran. Its seed goes in result.seed.
+  dataset: "bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "scripts/clinical_framing"      # path of the code that generated it
-  generated_with: ["modal: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 with the canonical-SFT LoRA folded in (GRPO group rewards from its letter readout)"]    # models that generated the data, each as "<service>: <model>"
-  eval_command: "docker run --rm --gpus all --ipc=host -v \"$PWD:/workspace\" -w /workspace -v /tmp/cf-eval:/tmp/cf-eval --entrypoint python3 public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.1 -m scripts.clinical_framing.evaluate --data bobzhou0/nemotron-lightning-clinical-framing --data-revision 729eecca4197667c16218d62aa5eb299cd3e1fd8 --model \"${MODEL:-bobzhou0/nemotron-3.5-lightning-clinical-framing-grpo}\" --model-revision \"${MODEL_REVISION:-main}\" --out \"/tmp/cf-eval/$(basename ${MODEL:-ours})\""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: "bobzhou0/nemotron-lightning-clinical-framing (eval/, revision 729eecca4197667c16218d62aa5eb299cd3e1fd8)"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  generated_with: ["colby-slurm: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 with the Stage 1b LoRA folded in (GRPO rollouts)", "colab: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (self-distilled replay rows)"]    # models that generated the data, each as "<service>: <model>"
+  eval_command: "python -m scripts.clinical_framing.reasoning_eval --data bobzhou0/nemotron-lightning-clinical-framing --data-revision 2a8e6a54978f109af97563cb361e263e33179c78 --model \"${MODEL:-/tmp/cf/merged}\" --out \"/tmp/cf/eval-$(basename ${MODEL:-ours})\" --items-per-seed 100 --items-per-benchmark 50 --max-tokens 6144 --max-model-len 10240 --latency-prompts 12 --max-num-seqs 512 --moe-backend triton"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "bobzhou0/nemotron-lightning-clinical-framing (eval/ and general/, revision 2a8e6a54978f109af97563cb361e263e33179c78)"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -137,7 +136,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal (workspace qzhou29): every GPU step ran there. LoRA SFT and offline GRPO on 2x H200 with Halo's hopper-1.3.1 image, the vLLM letter readout (evaluation and GRPO rewards) on 1x H200 with the vllm-0.32.0-1.3.1 image, model download and Hub upload on CPU; scripts/clinical_framing/modal_app.py"          # which partner platforms you used, and for what
+  used: "Modal (workspace qzhou29): the thinking-off letter-answer line, LoRA SFT and offline GRPO on 2x H200 with Halo's hopper-1.3.1 image and the vLLM letter readout on 1x H200 (scripts/clinical_framing/modal_app.py). Lovable: the public writeup and demo page. The thinking-on verifier stages ran on Colab (RTX PRO 6000) and on Colby's own Slurm H200s, which are not partner platforms."          # which partner platforms you used, and for what
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -172,10 +171,10 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: ["competition/results/base.json", "competition/results/sft-canonical.json", "competition/results/grpo-framing-v2.json", "competition/results/grpo-sft.json"]       # paths with logs, traces or profiles
-agents: [{name: "omp (oh-my-pi)", model: "anthropic/claude-fable-5-2"}]          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "Run the eval_command once per model: MODEL=nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 MODEL_REVISION=a9904d24bcc1d289a1950fa9d2b978c47cf903b9 for the base, the default for ours; metrics.json lands in /tmp/cf-eval/<name>. Canonical SFT (same LoRA, canonical framing only) scores 0.8067 mean and 0.7738 worst framing; GRPO from the base model without SFT scores 0.8077 and 0.7916 (competition/results). The GRPO completion is the answer letter alone: under the stock template the shared assistant header carried most of the update and the KL. Thinking-on verifier ladder (SUBMISSION.md): 7-framing mean / fabricated quotes are base 0.636 / 0.085, 2B EMA 0.783 / 0.258, Wave 3 Stage 1 0.741 / 0.043, Wave 3 Stage 2 0.744 / 0.043 (private bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3)."           # free form: anything else the judges should know
-limitations: "Calibration does not improve: stress ECE 0.129 against 0.132 for the base and 0.063 for canonical SFT, and canonical ECE rises on HealthContradict and NLI4CT. HealthContradict accuracy moves little (0.771 to 0.789). Letter-answer multiple choice with thinking off only; free-form answers and thinking mode were not evaluated. One training seed. HealthContradict and NLI4CT ship no license file. Not for clinical use."     # free form: where it does not help, what it costs, what you did not test
+artifacts: ["competition/results/base.json", "competition/results/sft-canonical.json", "competition/results/grpo-framing-v2.json", "competition/results/grpo-sft.json", "competition/results/w3c_clean_full_pub_summary.json"]       # paths with logs, traces or profiles
+agents: [{name: "omp (oh-my-pi)", model: "anthropic/claude-fable-5-2"}, {name: "omp (oh-my-pi)", model: "anthropic/claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
+notes: "Submitted adapter: bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3 at commit 13bef0840534832909f758feaf38eb370fa5df5a, path w3c_clean/out_w3c_clean/adapter_ema; merge it into the base with scripts.clinical_framing.verifier_lora merge before scoring. Full public test split, canonical framing, 10,228 rows (--items-per-benchmark 10000 --parts clinical): PubMedQA-L context 0.8483 (n=890), context ablated 0.9419 (n=998), combined 0.8978 (n=1,888); MedHallu hard 0.9290 (n=1,000); HealthContradict 0.7832 (n=1,840); NLI4CT premise 0.7175 (n=5,500). Fabricated quotes per item 0.0079, 0.0100, 0.0272, 0.0656; truncations 0 and doom loops 0 of 10,228 (competition/results/w3c_clean_full_pub_summary.json). Ablation ladder (7-framing mean / worst / fabricated / doom loop / BSRA / GSM8K / IFEval): base 0.636/0.477/0.085/0.071/0.781/0.920/0.822; 2B EMA cold RL 0.783/0.687/0.258/0.004/0.830/0.948/0.882; Stage 1b SFT 0.791/0.770/0.040/0/0.900/0.916/0.843; RL round 1 0.788/0.757/0.037/0/0.900/0.932/0.833; RL round 2 0.765/0.737/0.034/0/0.908/0.920/0.827; RL with base-KL 0.02 0.740/0.697/0.028/0.040/0.850/0.928/0.843 (stress truncation 0.086, format 0.906); submitted 0.790/0.767/0.047/0/0.900/0.928/0.847. Thinking-off letter-answer line (previous headline): 7-framing mean 0.6288 to 0.8272, worst 0.4973 to 0.8151 (competition/results)."           # free form: anything else the judges should know
+limitations: "Stated confidence is 0.85 on 10,170 of 10,228 public-split replies, so the low raw ECE (0.060) reflects a mean confidence close to mean accuracy, not per-item uncertainty. NLI4CT stays the weakest set (0.718, 6.6% fabricated quotes). MMLU think-off drops one point (0.767 to 0.757). The base was not rerun on the full 10,228-row split; its numbers come from the 50-item canonical and 300-item stress samples. Latency is compared across GPUs (ours H200, base RTX PRO 6000). One training seed. HealthContradict and NLI4CT ship no license file. Not for clinical use."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

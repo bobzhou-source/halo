@@ -6,128 +6,106 @@
 - Model: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
-- Best-use tracks: modal
+- Best-use tracks: modal, lovable
 - Team lead: @bobzhou-source
-- Branch of the public fork that holds the final code: ft-nemotron-bio
+- Branch of the public fork that holds the final code: ft-nemotron-bio-v3
+- Adapter: `bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3` at commit `13bef084`, path
+  `w3c_clean/out_w3c_clean/adapter_ema`
 
-## What changed and why
+## What it does
 
-Nemotron 3.5 Lightning answers clinical multiple-choice questions by the name of an option more than by its
-text. Swap the definitions of YES and NO and the base model still picks the option named YES on 52% of the
-items where that name points away from the evidence. Its accuracy drops from 0.684 on the `canonical` framing
-to 0.497.
+A LoRA that turns Nemotron 3.5 Lightning (30B total, 3B active) into a clinical evidence verifier. Given a
+context and a claim, it quotes the context word for word, states the clinical truth, binds that truth to an
+option by its definition rather than its name, and answers with a confidence. A reply takes 0.83 s on one
+H200 and about 194 thinking tokens. The base model thinks for 3,402 tokens and took 10.87 s per reply on an
+RTX PRO 6000, where adapters of the same reply format ran in 1.41 to 1.45 s (7.7x faster than the base).
 
-The fix has two Halo stages, both LoRA r32/alpha64 on 2x H200 with expert parallelism 2:
+On 300 held-out stress items per seed, each rendered under 7 option framings (reordered, polarity-flipped,
+redefined, renamed; 2 never seen in training), mean over seeds 77, 78 and 79:
 
-1. SFT on 6,401 letter-answer items from PubMedQA-artificial and the NLI4CT train split, canonical framing.
-2. Offline GRPO from that checkpoint. Each group is one item with every option letter as a completion, so the
-   policy gradient is exact over the options. The items are relabeled under training framings whose tag
-   vocabularies share nothing with the evaluation framings. A completion's reward is
-   `1[a = gold] - 0.25 (p(a) - 1[a = gold])^2`, where `p` is the SFT model's own letter probability.
+| | worst of 7 | mean of 7 | fabricated quotes | doom loops | BSRA | GSM8K | IFEval | MMLU (think off) |
+|---|---|---|---|---|---|---|---|---|
+| base | 0.477 | 0.636 | 0.085 | 0.071 | 0.781 | 0.920 | 0.822 | 0.767 |
+| submitted | 0.767 | 0.790 | 0.047 | 0 | 0.900 | 0.928 | 0.847 | 0.757 |
 
-A letter-answer chat template
-(`jinja-templates/nemotron-h/nemotron-3.5-lightning-letter-answer.jinja`) ends the prompt with the stock
-no-think generation prompt, so the GRPO completion is the answer letter alone. The prompt ids match the ones
-the evaluation scores. Under the stock template the completion also holds the assistant header, and that
-header took most of the update and of the KL in a first run.
+BSRA is selective revision accuracy: the mean of commit accuracy when the context decides the item (0.809)
+and abstain accuracy when the deciding context is removed (0.992).
 
-Code: `scripts/clinical_framing/` builds the data from pinned public sources, audits leakage and the
-tokenizer, computes the rewards, runs the evaluation and launches every step on Modal. The recipes are
-`examples/sft/nemotron_h/nemotron-3.5-lightning-clinical-canonical-ep2-lora.yaml` and
-`examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-clinical-ep2-lora.yaml`.
+## Full public test split
 
-## Result
+All 10,228 canonical-framing test rows, thinking on, temperature 0. Fabrication is the share of all items
+whose quote is not an exact span of the context.
 
-Each stress file holds 750 held-out items, 250 each from HealthContradict, PubMedQA and NLI4CT. Every item is
-rendered under 7 option framings, and 2 of those framings never appear in training. The readout is the
-argmax of the next-token letter log-probabilities on vLLM. Values are the mean ± sd over the 3 files
-(seeds 77, 78, 79).
+| set | n | accuracy | verbatim quote rate | fabricated |
+|---|---|---|---|---|
+| PubMedQA-L, context | 890 | 0.8483 | 0.973 | 0.0079 |
+| PubMedQA-L, context ablated | 998 | 0.9419 | 0.059 | 0 |
+| PubMedQA-L, combined | 1,888 | 0.8978 | 0.490 | 0.0037 |
+| MedHallu hard | 1,000 | 0.9290 | 0.968 | 0.0100 |
+| HealthContradict | 1,840 | 0.7832 | 0.969 | 0.0272 |
+| NLI4CT premise | 5,500 | 0.7175 | 0.934 | 0.0656 |
 
-| Model | mean of 7 framings | worst framing | name override, definition swap | name override, unseen clinical polar | stress ECE | MMLU |
-|---|---|---|---|---|---|---|
-| base | 0.6288 ± 0.0070 | 0.4973 ± 0.0093 | 0.5249 ± 0.0294 | 0.3465 ± 0.0171 | 0.1316 | 0.7669 |
-| canonical SFT | 0.8067 ± 0.0108 | 0.7738 ± 0.0056 | 0.1882 ± 0.0105 | 0.2135 ± 0.0025 | 0.0626 | 0.7650 |
-| GRPO from base, no SFT | 0.8077 ± 0.0146 | 0.7916 ± 0.0121 | 0.0937 ± 0.0083 | 0.1074 ± 0.0093 | 0.1046 | 0.7738 |
-| SFT then GRPO (submitted) | 0.8272 ± 0.0116 | 0.8151 ± 0.0043 | 0.0631 ± 0.0039 | 0.0759 ± 0.0049 | 0.1290 | 0.7707 |
+No reply of the 10,228 was truncated or looped. The ablated PubMedQA rows test abstention: the correct answer
+is the abstain option, so few replies quote. HealthContradict accuracy is 0.799 on YES-gold and 0.767 on
+NO-gold items. The base model was not run on this full split.
 
-On the four held-out test sets the submitted model scores 0.947 on PubMedQA (base 0.580), 0.952 on MedHallu hard
-(0.935), 0.789 on HealthContradict (0.771) and 0.783 on NLI4CT (0.698). Per-framing numbers are in
-`competition/submission.yaml` and the full metrics in `competition/results/`.
+## Method and ablation ladder
 
-## Thinking-on verifier ladder (Wave 3)
+Stage 1b is verified SFT: 4,454 rows whose quotes are exact context spans, binding written definition-first,
+40% of items given a misaligned training render on training-only names, plus 1,600 self-distilled replay
+rows (GSM8K-train, Tulu-3, MMLU `auxiliary_train`). The RL stage starts from Stage 1b and runs one pass of
+Dr. GRPO with a CISPO clipped policy gradient over 2,400 prompts x 8 samples and 200 GSM8K-train prompts. The
+prompts come from five decontaminated sources, none above 25% and each balanced by class: medical
+counterfactuals built from Atlantic-CC clinical abstracts (a results sentence rewritten, flipped or
+ablated), MedHallu, NLI4CT, PubMedQA-artificial and SciFact. The reward orders four tiers (wrong and
+fabricated, wrong, correct and fabricated, correct) and places a reply inside its tier by quote, calibration,
+abstention and length; truncated or looping replies score lowest.
 
-A second line of work scores the model with thinking on, as a verifier that must quote the context word for
-word, state the clinical truth, bind it to an option by definition, then give a confidence and a letter. Same
-stress items, 7 framings, mean over 3 seeds (100 items per seed); GSM8K and IFEval are the general checks.
+| step | mean of 7 | worst | fabricated | doom loops | BSRA | GSM8K | IFEval |
+|---|---|---|---|---|---|---|---|
+| base | 0.636 | 0.477 | 0.085 | 0.071 | 0.781 | 0.920 | 0.822 |
+| cold GRPO from base (EMA) | 0.783 | 0.687 | 0.258 | 0.004 | 0.830 | 0.948 | 0.882 |
+| Stage 1b verified SFT | 0.791 | 0.770 | 0.040 | 0 | 0.900 | 0.916 | 0.843 |
+| RL round 1 on Stage 1b | 0.788 | 0.757 | 0.037 | 0 | 0.900 | 0.932 | 0.833 |
+| RL round 2 | 0.765 | 0.737 | 0.034 | 0 | 0.908 | 0.920 | 0.827 |
+| RL, five sources, KL 0.02 to base | 0.740 | 0.697 | 0.028 | 0.040 | 0.850 | 0.928 | 0.843 |
+| RL, five sources, no base KL (submitted) | 0.790 | 0.767 | 0.047 | 0 | 0.900 | 0.928 | 0.847 |
 
-| Model | mean of 7 | worst | fabricated quotes | doom loops | stated-confidence ECE | BSRA | latency | GSM8K | IFEval |
-|---|---|---|---|---|---|---|---|---|---|
-| base | 0.636 | 0.477 | 0.085 | 0.071 | 0.202 | 0.781 | 10.87 s | 0.920 | 0.822 |
-| 2A (verifier SFT) | 0.654 | n/a | 0.103 | n/a | 0.209 | 0.787 | n/a | n/a | n/a |
-| 2B EMA (GRPO) | 0.783 | 0.687 | 0.258 | 0.004 | 0.149 | 0.830 | 3.91 s | 0.948 | 0.882 |
-| W3 Stage 1 (verified SFT + replay, EMA) | 0.741 | 0.633 | 0.043 | 0 | 0.109 | 0.876 | 1.24 s | 0.796 | 0.847 |
-| W3 Stage 2 (Dr. GRPO on Stage 1, EMA) | 0.744 | 0.650 | 0.043 | 0 | 0.107 | 0.877 | 1.00 s | 0.808 | 0.845 |
-| W3b Stage 1b (SFT, 1,600 replay rows, EMA) | 0.791 | 0.770 | 0.040 | 0 | 0.059 | 0.901 | 1.45 s | 0.916 | 0.843 |
-| W3b round 1 (Dr. GRPO on Stage 1b, EMA) | 0.788 | 0.757 | 0.037 | 0 | 0.062 | 0.900 | 1.41 s | 0.932 | 0.833 |
-| W3b round 2 (Dr. GRPO on round 1, EMA) | 0.765 | 0.737 | 0.034 | 0 | 0.085 | 0.908 | 1.40 s | 0.920 | 0.827 |
+Cold GRPO gains accuracy but fabricates a quarter of its quotes. Rounds 1 and 2 reused the NLI4CT training
+pool, drifted toward SUPPORTED (predicted share 0.405 against a gold 0.247 after round 1) and sampled
+instruction prompts that no verifier scored. The five-source pool removes both. A KL penalty to the base
+model then pulls against the SFT reply format: 8.6% of stress replies truncate and 90.6% are well formed.
+Anchoring only to the rollout policy keeps the Stage 1b format (0 truncations) and lifts IFEval to 0.847.
 
-Wave 3 trains on 4,454 programmatically verified rows (every quote an exact, whitespace-normalized span of the
-context, at least 40 characters; train splits only; HealthContradict excluded for lack of a clean split; the
-evaluation's `definition_swapped` names held out) plus 900 self-distilled replay rows from GSM8K-train and
-Tulu-3 persona prompts. LoRA r16/alpha32 on attention and Mamba `in_proj`, debiased Polyak EMA 0.995. Stage 2 is
-one Dr. GRPO pass over 1,200 prompts x 8 samples with an exact-quote, Brier and selective-revision reward.
-
-Wave 3 cuts fabricated quotes six-fold and latency four-fold against 2B but trails it on the 7-framing mean, and
-misses its own targets (fabricated < 2%, ECE < 0.08, mean ≥ 0.82). A first Stage 2 run at lr 1e-5 with a bonus
-for `Evidence: none` on undecidable items collapsed to abstaining (mean 0.569). Adapter, data and evals:
-private `bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3`; code `scripts/clinical_framing/verified_sft.py`,
-`verifier_lora.py`, `verifier_grpo.py`. Trained and evaluated on one Colab RTX PRO 6000 (96 GB).
-
-Wave 3b keeps the Wave 3 rows and writes the option binding definition-first. 40% of items gain a misaligned
-training render that swaps the definitions or flips the polarity on training-only names. Replay grows to 1,600
-rows: 650 from GSM8K-train, 650 from Tulu-3 and 300 from MMLU `auxiliary_train`. Each Dr. GRPO round samples
-1,400 prompts x 8 on fresh train items and training-only framings, 200 of them GSM8K-train, with a KL penalty
-of 0.015 and lr 5e-6 then 3.5e-6.
-
-Round 1 is the W3b adapter, `w3b/` in the private repo at commit `70203cc0`. It beats 2B EMA on the 7-framing
-mean, the worst framing, fabricated quotes, calibration, BSRA and latency. It trails 2B EMA on GSM8K, on IFEval
-(0.833 against 0.882) and on think-off MMLU (0.758 against 0.768), so it is not the flagship. The RL rounds
-moved nothing beyond seed noise at these learning rates, and round 2 lost 2 points of mean. The IFEval gap is
-the base model's own long thinking on counting constraints: 57 of 490 replies run out of tokens, against 62
-for the base and 28 for 2B EMA. A replay set filtered to short thinking did not change that (IFEval 0.825).
+An earlier thinking-off line of this work (letter readout, LoRA SFT then offline GRPO in Halo on Modal) is in
+`competition/results/` and the manifest notes.
 
 ## How to reproduce
 
 ```bash
-# Score a model (1x H200, about 9 minutes; metrics.json lands in /tmp/cf-eval/<name>):
-MODEL=nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 MODEL_REVISION=a9904d24bcc1d289a1950fa9d2b978c47cf903b9 \
-  <eval_command from competition/submission.yaml>
-<eval_command from competition/submission.yaml>   # the submitted model
-
-# Train on Modal (2x H200, about 22 minutes of wall time for both stages):
-modal run scripts/clinical_framing/modal_app.py::download_model
-python -m scripts.clinical_framing.sources.build --raw /tmp/cf-raw --out /tmp/cf-items
-python -m scripts.clinical_framing.build --items /tmp/cf-items --raw /tmp/cf-raw --tokenizer <local Lightning tokenizer dir> --out /tmp/cf-data
-modal run scripts/clinical_framing/modal_app.py::upload_data --data /tmp/cf-data
-modal run scripts/clinical_framing/modal_app.py::train_sft --run sft-canonical
-modal run scripts/clinical_framing/modal_app.py::rollouts --model sft-canonical --name sft
-modal run scripts/clinical_framing/modal_app.py::train_grpo --run grpo-sft --groups sft --model sft-canonical
+# Score the submitted adapter (1x H200):
+<run.command from competition/submission.yaml>
+# Score the base: the eval_command with MODEL=nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+# Full public split: add --parts clinical --items-per-benchmark 10000
 ```
+
+Training: `scripts/clinical_framing/rl_pool.py` builds the pool, then `verifier_grpo rollouts` and
+`verifier_grpo train` as in `finetune.command`.
 
 ## What it builds on
 
-- qiaojin/PubMedQA, UTAustin-AIHealth/MedHallu, ds4dh/HealthContradict, ai-systems/Task-2-SemEval-2024, cais/mmlu
+- qiaojin/PubMedQA, UTAustin-AIHealth/MedHallu, ds4dh/HealthContradict, ai-systems/Task-2-SemEval-2024,
+  SciFact, Atlantic-CC, openai/gsm8k, allenai/tulu-3-sft-personas-instruction-following, cais/mmlu,
+  google/IFEval
 
 ## Limits
 
-- Calibration does not improve. Stress ECE is 0.129 against 0.132 for the base and 0.063 for canonical SFT,
-  and canonical ECE rises on HealthContradict and NLI4CT.
-- HealthContradict accuracy moves little, from 0.771 to 0.789.
-- Only letter-answer multiple choice with thinking off was evaluated. Free-form answers and thinking mode were
-  not tested.
-- One training seed.
-- HealthContradict and NLI4CT ship no license file.
-- Not for clinical use.
+- Stated confidence is 0.85 on 10,170 of 10,228 public-split replies. The low raw ECE (0.060) reflects a mean
+  confidence near mean accuracy, not per-item uncertainty.
+- NLI4CT is the weakest set: 0.718 accuracy and 6.6% fabricated quotes.
+- MMLU with thinking off drops from 0.767 to 0.757.
+- Latency is compared across GPUs (ours H200, base RTX PRO 6000).
+- One training seed. HealthContradict and NLI4CT ship no license file. Not for clinical use.
 
 ## Acknowledgment
 
