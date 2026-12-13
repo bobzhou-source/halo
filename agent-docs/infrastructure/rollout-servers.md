@@ -124,8 +124,9 @@ lower `HALO_WEIGHT_SYNC_CHUNK_MB` to bound staging on both sides. vLLM's client 
 declared and its broadcast queued, and lands (the engine's reply and the send's drain) before the next chunk is
 declared or the update closes. With a private stager the sender packs the next chunk before waiting for that
 reply. That can keep one more chunk's snapshot and packed copy alive, but never puts two declares in flight. A failure of a
-pipelined chunk surfaces at the next chunk or the close with the same verdict as one in turn; the first chunk always
-lands before the sync goes on, so its failure stays replayable. SGLang's client sends in turn: its arena is reused by
+pipelined chunk surfaces at the next chunk or the close. A pool waits for the first reply so it can replay
+a failed first send. A direct CUDA push to vLLM also pipelines the first chunk. If that send fails, the
+client leaves the engine paused and requires a restart. SGLang's client sends in turn: its arena is reused by
 the next chunk. The staging is made once per chunk and every server's client broadcasts
 from that one read-only buffer, in `per_server` and `single_group` alike, so the figure does not grow with the number
 of servers (`halo/weight_sync/staging.py`). A family whose hub split is a reverse converter (Step-3.7) also holds the
@@ -137,8 +138,9 @@ threads share the forwarding rank's GPU, NICs and process, so that fan-out costs
 each push at half of one server's rate. `rollout_sync_topology: single_group` sends each chunk once
 ([below](#one-group-over-every-server)), and `auto` picks it for a homogeneous fleet.
 
-**The quiesce spans the streaming.** It opens with the first full chunk and closes when the last
-lands, so a server stops serving for as long as the gather runs (minutes at 397B). Every push pauses all servers
+**The quiesce spans the streaming.** A direct CUDA push to vLLM starts the pause after the first snapshot
+and waits for its reply before opening the reload. Other pushes pause at the first flush. The pause ends when
+the last chunk lands, so a server can stop serving for minutes at 397B. Every pool pauses its servers
 together ([single vs multi-server](../training-methods/async-grpo/setup.md#multiple-servers-and-prefetch)).
 
 - **vLLM** is paused with `/pause?mode=keep`: in-flight generations (the prefetched rounds) freeze and

@@ -285,6 +285,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         self._served_model_id: str | None = None
         # The close or the exit hook must lift a quiesced engine.
         self._paused = False
+        self._pending_pause: AsyncCall | None = None
+        self._pipeline_first = False
         # An update session opened server-side (its reply possibly lost), which only the session close ends.
         self._update_session_open = False
         # The engine answered the open.
@@ -694,16 +696,49 @@ class WeightSyncClientBase(UpdateStream, ABC):
             owned=owned,
         )
         self.buffer_param(name, snapshot)
+        # Pools buffer directly and need the first chunk intact for reconnect. Only a direct CUDA push
+        # can overlap the pause with the rest of its gather and queue its first send without replay.
+        if (
+            self.PIPELINES_CHUNKS
+            and not self._update_open
+            and self._pending_pause is None
+            and self._owns_stager
+            and self.has_transport
+            and snapshot.is_cuda
+            and not self.is_unusable
+        ):
+            self._begin_direct_push()
+
+    def _begin_direct_push(self) -> None:
+        self.verify_engine_identity()
+        self.verify_transport()
+        self._pending_pause = AsyncCall(self._request_pause, name=self.PAUSE_ENDPOINT)
+
+    def _join_pause(self, call: AsyncCall) -> None:
+        self._pending_pause = None
+        try:
+            call.wait(timeout=CHUNK_SYNC_TIMEOUT_S)
+        except TimeoutError:
+            if call.is_alive():
+                # A late pause could undo a resume. Do not issue either another update or a resume.
+                self._mark_unusable("an unresolved pause request")
+            raise
 
     def abort_weight_update(self):
         """Close an update the sync opened but cannot finish and drop the buffer; never raises. Once a chunk went
         out there is no state to return to, so the engine stays paused (:meth:`_mark_unusable`)."""
+        if self._pending_pause is not None:
+            try:
+                self._join_pause(self._pending_pause)
+            except Exception as e:
+                logger.warning(f"Pause failed during an interrupted gather on {self.base_url}: {e}")
+            self.cancel_engine_update("after an interrupted gather")
         self._settle_chunk_in_flight()
         self.drain_param_buffer()
         self.release_chunk_staging()
         if not self._update_open:
             return
-        if self.can_replay_sync:
+        if self.can_replay_sync and not self.is_unusable:
             try:
                 self._close_update([])
             except Exception as e:  # the caller's own failure is the one worth reporting
@@ -752,8 +787,10 @@ class WeightSyncClientBase(UpdateStream, ABC):
 
     def _start_engine_update(self) -> None:
         # Before the pause and the session, which unload a restarted engine's model: its first chunk would find no group.
-        self.verify_engine_identity()
-        self.verify_transport()
+        self._pipeline_first = self._pending_pause is not None
+        if not self._pipeline_first:
+            self.verify_engine_identity()
+            self.verify_transport()
         self.open_engine_update()
 
     def open_engine_update(self) -> None:
@@ -828,6 +865,12 @@ class WeightSyncClientBase(UpdateStream, ABC):
             ) from e
 
     def _quiesce(self) -> None:
+        if self._pending_pause is not None:
+            self._join_pause(self._pending_pause)
+        else:
+            self._request_pause()
+
+    def _request_pause(self) -> None:
         """Pause the engine for an update; flagged first, since an engine pauses before its reply can be lost."""
         self._paused = True
         self.request("POST", self.PAUSE_ENDPOINT, retry=True, timeout=POST_TIMEOUT_S, **self.PAUSE_REQUEST)
@@ -881,8 +924,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         """Declare and broadcast one chunk, returning once the engine has it; ``final`` marks the last. The send runs
         on its own thread: NCCL can hold it in the host with no deadline of its own (an SGLang group creates its
         communicator inside the first broadcast), and the engine's refusal of the chunk must still be read. Under
-        :attr:`PIPELINES_CHUNKS` a middle chunk returns once queued; the first lands before returning, so its failure
-        keeps the sync replayable."""
+        :attr:`PIPELINES_CHUNKS` a middle chunk returns once queued. A pool waits for its first reply for replay;
+        a direct CUDA push can prepare the next chunk during that load too."""
         payload: list[tuple[str, torch.Tensor]] | StagedChunk = chunk
         if self.PIPELINES_CHUNKS and self._owns_stager:
             try:
@@ -896,7 +939,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
             self.prepare_chunk_send(chunk)
         declared = self.declare_chunk(chunk, final)
         sent = AsyncCall(partial(self.send_chunk_on_sync_device, payload), name="the chunk's broadcast")
-        if self.PIPELINES_CHUNKS and self._chunks_sent and not final:
+        if self.PIPELINES_CHUNKS and (self._chunks_sent or self._pipeline_first) and not final:
             self._chunk_in_flight = (declared, sent)
             return
         self._complete_chunk(declared, sent)

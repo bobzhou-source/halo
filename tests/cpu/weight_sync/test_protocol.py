@@ -127,6 +127,83 @@ def test_pause_keeps_in_flight_generations(server, client, monkeypatch):
     assert "mode=keep" in server.queries["/pause"], f"pause query was {server.queries['/pause']!r}"
 
 
+def test_a_direct_gather_can_abort_while_pause_is_in_flight(server, client):
+    server.hold.add("/pause")
+    client.update_named_param("w", torch.ones(4))
+    client._begin_direct_push()
+    try:
+        server.wait_for_request("POST /pause", timeout=5)
+        abort = client_base.AsyncCall(client.abort_weight_update)
+        assert abort.join(0.2).is_alive()
+        assert server.count("POST /resume") == 0
+    finally:
+        server.release()
+    abort.wait(timeout=5)
+    assert not server.paused and not client.buffered_bytes
+    assert server.count("POST /start_weight_update") == 0
+    assert server.count("POST /resume") == 1
+
+
+def test_a_late_pause_cannot_race_a_resume_or_open_the_reload(server, client, monkeypatch):
+    monkeypatch.setattr(client_base, "CHUNK_SYNC_TIMEOUT_S", 0.1)
+    server.hold.add("/pause")
+    client.update_named_param("w", torch.ones(4))
+    client._begin_direct_push()
+    try:
+        server.wait_for_request("POST /pause", timeout=5)
+        with pytest.raises(TimeoutError, match="pause"):
+            client.finish_weight_update()
+        client.abort_weight_update()
+    finally:
+        server.release()
+    assert client.is_unusable and server.count("POST /resume") == 0
+    assert server.count("POST /start_weight_update") == 0
+
+
+def test_a_direct_push_prepares_the_tail_during_the_first_load_but_waits_to_declare_it(server, client, monkeypatch):
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    set_chunk_budget(monkeypatch.setattr, 16)
+    server.hold.add("/update_weights")
+    client.update_named_param("first", torch.ones(4))
+    client._begin_direct_push()
+    try:
+        assert run_bounded(lambda: client.update_named_param("tail", torch.ones(4)), timeout_s=5) == [None]
+        server.wait_for_request("POST /update_weights", timeout=5)
+        finish = client_base.AsyncCall(client.finish_weight_update)
+        assert finish.join(0.2).is_alive()
+        assert server.count("POST /update_weights") == 1
+    finally:
+        server.release()
+    finish.wait(timeout=5)
+    assert server.count("POST /pause") == 1 and server.count("POST /update_weights") == 2
+    assert not server.paused and not server.update_open
+
+
+def test_a_refused_early_pause_never_opens_the_destructive_reload(server, client):
+    server.status["/pause"] = 400
+    client.update_named_param("w", torch.ones(4))
+    client._begin_direct_push()
+    with pytest.raises(requests.HTTPError, match="400"):
+        client.finish_weight_update()
+    client.abort_weight_update()
+    assert not server.paused and server.count("POST /resume") == 1
+    assert server.count("POST /start_weight_update") == 0
+
+
+def test_a_failed_queued_first_send_never_declares_the_tail_or_resumes(server, client, monkeypatch):
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    set_chunk_budget(monkeypatch.setattr, 16)
+    server.status["/update_weights"] = 500
+    client.update_named_param("first", torch.ones(4))
+    client._begin_direct_push()
+    client.update_named_param("tail", torch.ones(4))
+    with pytest.raises(requests.HTTPError, match="500"):
+        client.finish_weight_update()
+    client.abort_weight_update()
+    assert server.count("POST /update_weights") == 1
+    assert client.is_unusable and server.paused and server.count("POST /resume") == 0
+
+
 def test_a_chunk_waits_on_its_update_rpc_for_the_configured_chunk_deadline(server, client, monkeypatch):
     """vLLM replies only once it received the chunk, so a fixed RPC timeout below ``HALO_NCCL_SYNC_TIMEOUT_SECONDS``
     would fail a chunk the knob allows."""
