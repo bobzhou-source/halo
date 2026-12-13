@@ -130,7 +130,7 @@ def tokenize_offline_grpo_rows(
 ) -> dict[str, list]:
     tokenizer = resolve_tokenizer(processing_class)
     columns = {
-        name: [] for name in ("prompt_input_ids", "completion_input_ids", "group_id", "group_size", "advantage")
+        name: []
         for name in (
             "prompt_input_ids",
             "completion_input_ids",

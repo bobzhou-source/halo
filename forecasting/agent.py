@@ -150,9 +150,17 @@ def run_episode(
             else:
                 outputs.append("Error: no more tool calls are available; answer with what you have.")
             calls_made += 1
+        next_prompt = record["prompt_tokens"] + record["completion_tokens"]
+        replies = sum(len(output) for output in outputs) // CHARS_PER_TOKEN
+        if next_prompt + replies > EPISODE_MODEL_LEN - CONTEXT_MARGIN - FORCED_MIN_TOKENS:
+            # Replies this long would leave no room for the forced answer: withhold them, and answer next.
             outputs = ["Error: this reply would overflow the context window; answer with what you have."] * len(
                 outputs
             )
+            next_prompt = max(next_prompt, CONTEXT_STOP_TOKENS)
+        else:
+            next_prompt += replies
+        for call_id, call, output in zip(ids, requested, outputs, strict=True):
             new.append({"role": "tool", "tool_call_id": call_id, "name": call["name"], "content": output})
     counted = [turn["reasoning_tokens"] for turn in turns]
     return {

@@ -97,6 +97,7 @@ def test_search_prompts_preserve_the_final_answer_format_across_all_variants():
         instruction = user["content"].split("\n\n")[-1]
         assert "<answer>P</answer>" in instruction
         assert re.search(r"\b(end|finish|last|close|ends|stop)\b", instruction.lower())
+        # No paraphrase states a tool limit: the episode's ceilings are a safety net the model never hears of.
         assert "budget" not in prompt.lower() and not re.search(
             r"\b\d+\s+(?:\w+\s+)?(?:calls?|rounds?|turns?)\b", prompt
         )
