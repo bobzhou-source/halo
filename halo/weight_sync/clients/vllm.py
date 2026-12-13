@@ -82,7 +82,7 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
     CHUNK_STAGER = PackedChunkStager
     # Each chunk is one update RPC, which ends in a device synchronize and overlaps nothing with the next, so a budget
     # of several packed buffers keeps the engine receiving one buffer while it loads the one before.
-    CHUNK_BYTES = resolve_chunk_budget(3072)
+    CHUNK_BYTES = resolve_chunk_budget(4608)
     # Each chunk packs into a fresh allocation, and the engine answers a declare only once it loaded the chunk.
     PIPELINES_CHUNKS = True
     PAUSE_ENDPOINT = "/pause"
@@ -404,8 +404,8 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
             self.complete_snapshots()
 
     def _broadcast_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool) -> None:
-        # The wire closes a buffer *after* crossing its limit. Two GPT-OSS layers then fill three slots:
-        # the two interleave outputs, uncopied, and both down banks with their biases, without a fourth send.
+        # The wire closes a buffer *after* crossing its limit. Put biases before the smaller banks
+        # so a chunk of three GPT-OSS layers fills three slots without a fourth send just for biases.
         if self._owns_stager:
             chunk.sort(key=_packed_order)
         super()._broadcast_chunk(chunk, final)
