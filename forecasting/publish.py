@@ -119,10 +119,11 @@ tags: [forecasting, calibration, retrieval, offline-grpo, halo-competition]
   the agent searched the shared CC-NEWS archive (`forecasting/news_archive.py`), which returns only articles crawled
   before the question's `forecast_due_date`.
 - `offline` config, `main` split: Halo offline GRPO rows (`prompt`, `completions`, `rewards`, `reasoning_effort`,
-  `tools`) from groups of {episodes} `{base}` turns with the `web_search` and `fetch_page` tools. Each completion is
-  one assistant turn (the forecast, or one more tool call) after the tool history the model reached on the question,
-  rewarded for the whole trajectory: a strictly proper Brier plus clipped log score of the true outcome, minus 0.15
-  for a forced answer and 0.03 per tool call past four; a missing forecast scores -2.
+  `tools`) from groups of {episodes} whole `{base}` episodes with the `web_search` and `fetch_page` tools. Each
+  completion is one episode from the question to the final answer (assistant turns, tool replies and any final-answer
+  nudge; training learns only the assistant turns), rewarded with a strictly proper Brier plus clipped log score of
+  the true outcome, minus 0.20 when a safety ceiling forced the answer and 0.02 per tool call past eight; a missing
+  forecast scores -2.
 - `offline` config, `permuted` split: the same completions scored against outcomes permuted across questions, the
   falsification control.
 """

@@ -18,6 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -383,7 +384,10 @@ def usage_summary(predictions: list[dict[str, Any]]) -> dict[str, Any]:
         summary["tool_calls_mean"] = sum(row["tool_calls"] for row in predictions) / count
         summary["no_tool_rate"] = sum(not row["tool_calls"] for row in predictions) / count
         summary["forced_rate"] = sum(row["forced"] for row in predictions) / count
+        summary["voluntary_stop_rate"] = 1.0 - summary["forced_rate"]
+        summary["stops"] = dict(Counter(row["stop"] for row in predictions))
         summary["turns_mean"] = sum(row["turns"] for row in predictions) / count
+        summary["context_tokens"] = generate.percentiles([float(row["context_tokens"]) for row in predictions])
         summary["episode_seconds"] = generate.percentiles([row["seconds"] for row in predictions])
         summary["forced_retry_rate"] = sum(bool(row["forced_retries"]) for row in predictions) / count
     return summary
@@ -453,6 +457,8 @@ def _write_result(
                         "turns": len(record["turns"]),
                         "turn_prompt_tokens": [turn["prompt_tokens"] for turn in record["turns"]],
                         "forced": record["forced"],
+                        "stop": record["stop"],
+                        "context_tokens": record["context_tokens"],
                         "forced_retries": record["forced_retries"],
                         "seconds": record["seconds"],
                         "messages": record["messages"],
@@ -502,7 +508,7 @@ def run_eval(args: argparse.Namespace) -> dict[str, Any]:
     vLLM server scores every adapter, each into ``out/NAME``, and ``out/selection.json`` lists their metrics."""
     rows = load_forecast_rows(args.data, args.split, args.limit)
     if args.search:
-        built = [prompts.build_search_messages(row, search_env.MAX_TOOL_TURNS) for row in rows]
+        built = [prompts.build_search_messages(row) for row in rows]
     else:
         built = [prompts.build_messages(row) for row in rows]
     prepared = [

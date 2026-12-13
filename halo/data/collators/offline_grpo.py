@@ -24,6 +24,25 @@ PROMPT_TEXT_COLUMN = "prompt_text"
 IMAGE_DIGEST_COLUMN = "image_digest"
 # The batch key holding an image run's processor tensors, which the forward passes to the model as they are.
 VISION_INPUTS_KEY = "vision_inputs"
+# A rendered row's character spans of each completion its assistant messages wrote, and the per-token mask they
+# become: 0 over tool replies and other non-assistant turns of a multi-turn completion, which the loss never trains.
+COMPLETION_SPANS_COLUMN = "completion_spans"
+TOOL_MASK_COLUMN = "tool_mask"
+
+
+def completion_loss_mask(batch: dict[str, torch.Tensor]) -> torch.Tensor:
+    """The completion tokens the loss trains: the attended ones, less any tool tokens."""
+    mask = batch["completion_attention_mask"]
+    tool_mask = batch.get(TOOL_MASK_COLUMN)
+    return mask if tool_mask is None else mask * tool_mask
+
+
+def _reject_tool_tokens(features: list[dict[str, Any]], layout: str) -> None:
+    if any(0 in row.get(TOOL_MASK_COLUMN, ()) for row in features):
+        raise ValueError(
+            f"Offline GRPO {layout} does not mask the tool tokens of a multi-turn completion; train multi-turn rows "
+            "without context or pipeline parallelism."
+        )
 
 
 def _group_tensors(features: list[dict[str, Any]]) -> dict[str, torch.Tensor]:
@@ -60,9 +79,11 @@ class OfflineGRPODataCollatorWithPadding:
     def __call__(self, features: list[dict[str, Any]]) -> dict[str, Any]:
         prompt_input_ids = []
         completion_input_ids = []
+        tool_masks: list[torch.Tensor] = []
         substituted_completion: list[bool] = []
         ref_logps: list[torch.Tensor] = []
         has_ref_logps = _has_reference_rows(features)
+        has_tool_mask = TOOL_MASK_COLUMN in features[0]
 
         for example in features:
             # Never empty: the trainer's tokenize map refuses a prompt with no tokens.
@@ -73,6 +94,8 @@ class OfflineGRPODataCollatorWithPadding:
             if has_ref_logps:
                 values = example[REF_PER_TOKEN_LOGPS_COLUMN]
                 ref_logps.append(torch.tensor(values or [0.0], dtype=torch.float32))
+            if has_tool_mask:
+                tool_masks.append(torch.tensor(example[TOOL_MASK_COLUMN] or [0], dtype=torch.long))
             if not comp_ids:
                 if is_global_main_process():
                     logger.warning("Empty completion_input_ids found, using pad token")
@@ -96,6 +119,8 @@ class OfflineGRPODataCollatorWithPadding:
         }
         if has_ref_logps:
             output[REF_PER_TOKEN_LOGPS_COLUMN] = pad(ref_logps, padding_value=0)
+        if has_tool_mask:
+            output[TOOL_MASK_COLUMN] = pad(tool_masks, padding_value=0)
 
         return output
 
@@ -164,6 +189,7 @@ class OfflineGRPOCPDataCollatorWithPadding:
 
     def __call__(self, features: list[dict[str, Any]]) -> dict[str, Any]:
         has_reference = _has_reference_rows(features)
+        _reject_tool_tokens(features, "with context parallelism")
 
         rows: list[list[int]] = []
         labels: list[list[int]] = []

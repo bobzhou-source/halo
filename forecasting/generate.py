@@ -703,7 +703,10 @@ class VllmServer:
         return f"http://127.0.0.1:{self.port}/v1"
 
     def start(self) -> None:
-        """Start the server and block until ``/health`` returns 200 or the process exits."""
+        """Start the server and block until ``/health`` returns 200 or the process exits. Raises when something
+        already answers on the port, whose health would pass for this server's."""
+        if _health(self.port):
+            raise RuntimeError(f"port {self.port} already serves a model; pick a free --port")
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log_handle = self.log_path.open("w", encoding="utf-8")
         logger.info("starting vLLM: %s", " ".join(self.command))

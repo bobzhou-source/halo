@@ -289,14 +289,14 @@ def test_search_reward_uses_brier_and_a_clipped_log_of_the_true_outcome(probabil
     )
 
 
-def test_search_reward_has_four_free_calls_and_charges_for_forcing():
+def test_search_reward_has_eight_free_calls_and_charges_for_forcing():
     baseline = search_reward(0.7, 1, forced=False, total_calls=0)
-    assert search_reward(0.7, 1, forced=False, total_calls=4) == baseline
-    assert search_reward(0.7, 1, forced=False, total_calls=5) == pytest.approx(baseline - 0.03)
-    assert search_reward(0.7, 1, forced=False, total_calls=6) == pytest.approx(baseline - 0.06)
-    assert search_reward(0.7, 1, forced=True, total_calls=6) == pytest.approx(baseline - 0.06 - 0.15)
-    assert search_reward(None, 1, forced=False, total_calls=4) == -2.0
-    assert search_reward(None, 0, forced=True, total_calls=6) == pytest.approx(-2.0 - 0.06 - 0.15)
+    assert search_reward(0.7, 1, forced=False, total_calls=8) == baseline
+    assert search_reward(0.7, 1, forced=False, total_calls=9) == pytest.approx(baseline - 0.02)
+    assert search_reward(0.7, 1, forced=False, total_calls=11) == pytest.approx(baseline - 0.06)
+    assert search_reward(0.7, 1, forced=True, total_calls=11) == pytest.approx(baseline - 0.06 - 0.20)
+    assert search_reward(None, 1, forced=False, total_calls=8) == -2.0
+    assert search_reward(None, 0, forced=True, total_calls=11) == pytest.approx(-2.0 - 0.06 - 0.20)
 
 
 @pytest.mark.parametrize(("forced", "total_calls"), [(False, 0), (False, 3), (True, 2), (True, 8)])

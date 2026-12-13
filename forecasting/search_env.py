@@ -17,7 +17,8 @@ from datetime import date, timedelta
 
 from forecasting.news_archive import NEWS_ID_PREFIX, NewsArchive, query_terms
 
-MAX_TOOL_TURNS = 4
+# A safety ceiling on tool-using turns; the prompts state no limit.
+MAX_TOOL_TURNS = 20
 SNIPPET_CHARS = 200
 ARTICLE_CHARS = 2800
 MAX_RESULTS = 8

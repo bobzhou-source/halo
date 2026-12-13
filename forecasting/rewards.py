@@ -28,12 +28,13 @@ NEUTRAL_SECONDARY = 0.5
 # Secondaries are compared at this many decimals: judge arithmetic leaves float noise (0.5199999999999999 vs 0.52)
 # that no shaped reward can order, and no rubric resolves finer.
 SECONDARY_DECIMALS = 6
-# The search-episode reward: Brier plus a clipped log score, minus a forced-answer and an excess-call cost.
+# The search-episode reward: Brier plus a clipped log score, minus a cost for reaching a safety ceiling and a mild
+# per-call cost past a generous allowance.
 LOG_WEIGHT = 0.25
 LOG_CLIP = 0.02
-FORCED_COST = 0.15
-FREE_CALLS = 4
-CALL_COST = 0.03
+FORCED_COST = 0.20
+FREE_CALLS = 8
+CALL_COST = 0.02
 # Strictly below the worst valid forecast's -1 + 0.25 * ln(0.02) ≈ -1.978 under the same costs.
 MALFORMED_REWARD = -2.0
 
@@ -115,7 +116,7 @@ def lexicographic_rewards(primary: list[float], secondary: list[float]) -> list[
 
 
 def search_reward(probability: float | None, label: int, *, forced: bool, total_calls: int) -> float:
-    """``-(p - y)^2 + 0.25 ln(clip(p_y, 0.02, 0.98))`` minus 0.15 for a forced answer and 0.03 per call past four;
+    """``-(p - y)^2 + 0.25 ln(clip(p_y, 0.02, 0.98))`` minus 0.20 for a forced answer and 0.02 per call past eight;
     a missing ``probability`` scores :data:`MALFORMED_REWARD` minus the same costs. The forecast terms are strictly
     proper, and the costs do not depend on ``p``."""
     cost = FORCED_COST * float(forced) + CALL_COST * max(0, total_calls - FREE_CALLS)

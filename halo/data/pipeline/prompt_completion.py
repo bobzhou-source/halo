@@ -1,5 +1,6 @@
 """One prompt and its completions, rendered and tokenized the same way wherever a trainer stores them as text."""
 
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
@@ -11,7 +12,7 @@ from halo.models.introspection.context_window import is_bounded_length
 
 
 def render_prompt_completions(
-    render: Callable[[list[dict[str, Any]]], str],
+    render: Callable[..., str],
     prompt_messages: list[dict[str, Any]],
     completions: Iterable[tuple[str, list[dict[str, Any]]]],
 ) -> tuple[str, list[str]]:
@@ -30,6 +31,59 @@ def render_prompt_completions(
             )
         completion_texts.append(full_text[len(prompt_text) :])
     return prompt_text, completion_texts
+
+
+def assistant_spans(
+    render: Callable[..., str],
+    prompt_messages: list[dict[str, Any]],
+    prompt_text: str,
+    messages: list[dict[str, Any]],
+    completion_text: str,
+) -> list[tuple[int, int]]:
+    """Character spans of ``completion_text`` (``render(prompt + messages)`` minus ``prompt_text``) that the assistant
+    messages wrote: each from the generation prompt's end before it to its own render's end, the last running to the
+    text's end. A completion of assistant messages only is one span over all of it, as it always trained. Raises
+    where a prefix of the conversation does not render as a prefix of the whole, which would misplace a span."""
+    if all(message["role"] == "assistant" for message in messages):
+        return [(0, len(completion_text))]
+    full_text = prompt_text + completion_text
+    spans = []
+    for index, message in enumerate(messages):
+        if message["role"] != "assistant":
+            continue
+        head = render(prompt_messages + messages[:index], add_generation_prompt=True)
+        tail = full_text if index == len(messages) - 1 else render(prompt_messages + messages[: index + 1])
+        for text in (head, tail):
+            if not full_text.startswith(text):
+                raise ValueError(
+                    f"Chat template broke the prefix invariant at completion message {index}: the conversation up "
+                    "to it does not render as a prefix of the whole, so its assistant tokens cannot be located. "
+                    f"prefix tail: {text[-120:]!r}"
+                )
+        spans.append((len(head) - len(prompt_text), len(tail) - len(prompt_text)))
+    return spans
+
+
+def span_token_mask(
+    text: str, ids: list[int], spans: Sequence[Sequence[int]], tokenizer: PreTrainedTokenizerBase
+) -> list[int]:
+    """1 for each of ``ids`` (``text`` tokenized alone, maybe cut, maybe closed by one EOS) whose characters start
+    inside one of ``spans``, else 0. An appended EOS takes the mask of the token before it."""
+    if [tuple(span) for span in spans] == [(0, len(text))]:
+        return [1] * len(ids)
+    if not tokenizer.is_fast:
+        raise ValueError("Locating assistant tokens in a multi-turn completion needs a fast tokenizer's offsets")
+    encoded = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+    offsets = encoded["offset_mapping"]
+    cut = min(len(ids), len(offsets))
+    if ids[:cut] != encoded["input_ids"][:cut] or len(ids) > cut + 1:
+        raise ValueError("Completion ids do not match the completion text tokenized alone; cannot place its spans")
+    starts = [start for start, _ in spans]
+    mask = []
+    for begin, _ in offsets[:cut]:
+        index = bisect_right(starts, begin) - 1
+        mask.append(int(index >= 0 and begin < spans[index][1]))
+    return mask + mask[-1:] * (len(ids) - cut)
 
 
 def _split_jointly(

@@ -22,9 +22,10 @@ from halo.configs.grpo_offline import OfflineGRPOConfig, OfflineGRPOScriptArgume
 from halo.configs.parallelism_arguments import ParallelismArguments
 from halo.configs.script_arguments import ModelArguments
 from halo.data.chat_render import render_chat_template, warn_if_reply_misses_generation_prompt
+from halo.data.collators.offline_grpo import COMPLETION_SPANS_COLUMN
 from halo.data.conversation import chat_template_kwargs, reject_image_content, template_column_kwargs
 from halo.data.pipeline.coordinated_map import coordinated_map, resolve_map_num_proc
-from halo.data.pipeline.prompt_completion import render_prompt_completions
+from halo.data.pipeline.prompt_completion import assistant_spans, render_prompt_completions
 from halo.data.pipeline.text_rows import prepare_generative_row
 from halo.data.render_columns import alias_images_column, render_column_checks_across_ranks
 from halo.data.vlm_detection import reject_image_columns, reject_preprocessed_pixel_columns
@@ -207,7 +208,9 @@ def _load_init_adapter(
     policy = get_peft_model(model, config)
     config.base_model_name_or_path = source
     if restore_adapters(adapter_dir, policy, is_cp_mode=False) is None:
-        raise ValueError(f"init_adapter at {adapter_dir!r} has no PEFT adapter weights. Use a complete adapter export.")
+        raise ValueError(
+            f"init_adapter at {adapter_dir!r} has no PEFT adapter weights. Use a complete adapter export."
+        )
     verify_adapters_trainable(policy)
     return policy
 
@@ -219,11 +222,16 @@ def render_offline_grpo_row(row, tokenizer, tools_field: str | None, reasoning_e
     template_kwargs = chat_template_kwargs(
         row, interleaved_thinking=False, tools_field=tools_field, reasoning_effort_field=reasoning_effort_field
     )
-    row["prompt"], row["completions"] = render_prompt_completions(
-        partial(render_chat_template, tokenizer, **template_kwargs),
-        row["prompt"],
-        [("completions", completion) for completion in row["completions"]],
+    render = partial(render_chat_template, tokenizer, **template_kwargs)
+    prompt_text, completion_texts = render_prompt_completions(
+        render, row["prompt"], [("completions", completion) for completion in row["completions"]]
     )
+    # A multi-turn completion (tool replies, user turns) trains on its assistant turns alone.
+    row[COMPLETION_SPANS_COLUMN] = [
+        assistant_spans(render, row["prompt"], prompt_text, messages, text)
+        for messages, text in zip(row["completions"], completion_texts, strict=True)
+    ]
+    row["prompt"], row["completions"] = prompt_text, completion_texts
     return row
 
 

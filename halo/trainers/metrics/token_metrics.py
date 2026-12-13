@@ -210,8 +210,9 @@ class TokenMetricsMixin:
         if labels is not None and input_ids is not None and labels.shape == input_ids.shape:
             return (labels != LABEL_IGNORE_INDEX).sum()
         loss_mask = effective_loss_mask(inputs)
-        if loss_mask is None:
-            loss_mask = inputs.get("completion_attention_mask")
+        if loss_mask is None and (loss_mask := inputs.get("completion_attention_mask")) is not None:
+            tool_mask = inputs.get("tool_mask")
+            loss_mask = loss_mask if tool_mask is None else loss_mask * tool_mask
         return loss_mask.sum() if loss_mask is not None else None
 
     def _accumulate_unmasked_output_tokens(self, local_count):

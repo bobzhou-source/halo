@@ -13,10 +13,16 @@ from datasets import Image as ImageFeature
 from PIL import Image
 
 from halo.data.chat_render import lacks_emitted_bos
-from halo.data.collators.offline_grpo import IMAGE_DIGEST_COLUMN, PROMPT_TEXT_COLUMN
+from halo.data.collators.offline_grpo import (
+    COMPLETION_SPANS_COLUMN,
+    IMAGE_DIGEST_COLUMN,
+    PROMPT_TEXT_COLUMN,
+    TOOL_MASK_COLUMN,
+)
 from halo.data.pipeline.coordinated_map import coordinated_map, resolve_map_num_proc
 from halo.data.pipeline.prompt_completion import (
     render_prompt_completions,
+    span_token_mask,
     tokenize_completions_alone,
     tokenize_prompt_completions,
 )
@@ -86,9 +92,11 @@ def _append_group(
     prompt_ids: list[int],
     completion_ids_list: list[list[int]],
     advantages: list[float],
+    tool_masks: list[list[int]] | None = None,
     **shared: Any,
 ) -> None:
-    """One row per completion; ``shared`` are the group's other columns, copied to each row."""
+    """One row per completion; ``shared`` are the group's other columns, copied to each row, and ``tool_masks`` each
+    completion's :data:`TOOL_MASK_COLUMN`."""
     # Raised here, inside the coordinated map, so every rank aborts: the collator is the one
     # rank that drew the row, and a raise there strands its peers in the next collective.
     if completion_ids_list and not prompt_ids:
@@ -96,7 +104,9 @@ def _append_group(
             f"Offline GRPO row {idx}: the prompt tokenizes to no tokens, so its completions "
             f"would train against no context. Fix or drop the row."
         )
-    for completion_ids, advantage in zip(completion_ids_list, advantages, strict=True):
+    for position, (completion_ids, advantage) in enumerate(zip(completion_ids_list, advantages, strict=True)):
+        if tool_masks is not None:
+            columns[TOOL_MASK_COLUMN].append(tool_masks[position])
         columns["prompt_input_ids"].append(prompt_ids)
         columns["completion_input_ids"].append(completion_ids)
         columns["group_id"].append(idx)
@@ -121,6 +131,14 @@ def tokenize_offline_grpo_rows(
     tokenizer = resolve_tokenizer(processing_class)
     columns = {
         name: [] for name in ("prompt_input_ids", "completion_input_ids", "group_id", "group_size", "advantage")
+        for name in (
+            "prompt_input_ids",
+            "completion_input_ids",
+            "group_id",
+            "group_size",
+            "advantage",
+            TOOL_MASK_COLUMN,
+        )
     }
     for position, idx, advantages_list in _scored_groups(
         batch,
@@ -139,7 +157,20 @@ def tokenize_offline_grpo_rows(
             joint_boundary=False,
             eos_token_ids=eos_token_ids,
         )
-        _append_group(columns, idx, prompt_ids, completion_ids_list, advantages_list)
+        texts = batch["completions"][position]
+        # Rows stored as rendered text carry no spans: each completion is one assistant turn.
+        spans_list = (
+            batch[COMPLETION_SPANS_COLUMN][position]
+            if COMPLETION_SPANS_COLUMN in batch
+            else [[(0, len(text))] for text in texts]
+        )
+        tool_masks = [
+            span_token_mask(text, ids, spans, tokenizer)
+            for text, ids, spans in zip(texts, completion_ids_list, spans_list, strict=True)
+        ]
+        if any(1 not in mask for mask, ids in zip(tool_masks, completion_ids_list, strict=True) if ids):
+            raise ValueError(f"Offline GRPO row {idx}: a completion keeps no assistant token under its length cap")
+        _append_group(columns, idx, prompt_ids, completion_ids_list, advantages_list, tool_masks)
     return columns
 
 
@@ -186,6 +217,11 @@ def tokenize_offline_grpo_vlm_rows(
         pixels = [image.pixels for image in images]
         completions = []
         for completion in batch["completions"][position]:
+            if any(message["role"] != "assistant" for message in completion):
+                raise ValueError(
+                    f"Offline GRPO row {idx}: an image run does not mask the tool and user turns of a multi-turn "
+                    "completion; its completions must be assistant messages only."
+                )
             completion_history, completion_images = extract_conversation_images(completion)
             if completion_images:
                 raise ValueError(

@@ -2,6 +2,8 @@
 
 from datetime import UTC, date, datetime
 
+import pytest
+
 from forecasting.harvest_2026 import (
     cap_groups,
     drop_fresh_overlap,
@@ -180,3 +182,7 @@ def test_splits_are_chronological_and_train_is_balanced():
     natural = select_natural(dev, 4, seed=4)
     assert len(natural) == 4
     assert date.fromisoformat(max(row["resolution_date"] for row in natural)) < date(2026, 10, 1)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

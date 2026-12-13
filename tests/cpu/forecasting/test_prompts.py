@@ -86,9 +86,9 @@ def test_training_paraphrases_cover_all_eight_variants_at_the_intended_rate():
 
 def test_search_prompts_preserve_the_final_answer_format_across_all_variants():
     row = _row()
-    neutral = build_search_messages(row, 4, variant=None)
-    assert neutral == build_search_messages({**row, "id": "other"}, 4)
-    variants = [build_search_messages(row, 4, variant) for variant in range(8)]
+    neutral = build_search_messages(row, variant=None)
+    assert neutral == build_search_messages({**row, "id": "other"})
+    variants = [build_search_messages(row, variant) for variant in range(8)]
     assert len({tuple(message["content"] for message in messages) for messages in [neutral, *variants]}) == 9
     for system, user in [neutral, *variants]:
         assert "web_search" in system["content"] and "fetch_page" in system["content"]
@@ -97,6 +97,9 @@ def test_search_prompts_preserve_the_final_answer_format_across_all_variants():
         instruction = user["content"].split("\n\n")[-1]
         assert "<answer>P</answer>" in instruction
         assert re.search(r"\b(end|finish|last|close|ends|stop)\b", instruction.lower())
+        assert "budget" not in prompt.lower() and not re.search(
+            r"\b\d+\s+(?:\w+\s+)?(?:calls?|rounds?|turns?)\b", prompt
+        )
 
 
 if __name__ == "__main__":

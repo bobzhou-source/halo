@@ -3,7 +3,7 @@
 import torch
 
 from halo.data.collators.fixed_shape import pad_to_fixed_length
-from halo.data.collators.offline_grpo import REF_PER_TOKEN_LOGPS_COLUMN
+from halo.data.collators.offline_grpo import REF_PER_TOKEN_LOGPS_COLUMN, TOOL_MASK_COLUMN
 from halo.data.completion_spans import completion_labels
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX, loss_token_counts_per_row, token_logprobs
 from halo.runtime.consensus import DeferredRankFailure
@@ -61,6 +61,13 @@ class OfflineGRPOPipelineMixin:
         """Right-pads to ``args.max_length`` (the P2P shapes freeze on the first step). With a KL term the reference
         log-probs land on the last stage's shifted grid: completion token ``j`` at input position ``P + j`` is scored
         one position earlier. Only the reference sweep calls this before the column exists."""
+        if TOOL_MASK_COLUMN in batch and not batch[TOOL_MASK_COLUMN].bool().equal(
+            batch["completion_attention_mask"].bool()
+        ):
+            raise ValueError(
+                "Offline GRPO with pipeline parallelism does not mask the tool tokens of a multi-turn completion; "
+                "train multi-turn rows without pipeline parallelism."
+            )
         input_ids, attention_mask, _, _ = self._joined_rows(batch)
         prompt_ids = batch["prompt_input_ids"]
         completion_ids, completion_mask = batch["completion_input_ids"], batch["completion_attention_mask"]

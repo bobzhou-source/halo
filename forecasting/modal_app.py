@@ -454,50 +454,6 @@ def evaluate(
 @app.function(
     image=vllm_image,
     gpu="H200",
-    timeout=7200,
-    volumes=VOLUMES,
-    secrets=[secret],
-    retries=0,
-    max_containers=1,
-    scaledown_window=5,
-)
-def rollouts(
-    data_path: str,
-    out_path: str,
-    train_out_path: str,
-    permuted_out_path: str,
-    split: str = "train",
-    limit: int = 0,
-    completions: int = 8,
-    max_tokens: int = 2048,
-    max_generation_seconds: int = 3000,
-    decision_share: float = 0.7,
-    max_prompt_tokens: int = 0,
-    adapter: str = "",
-    news_db: str = "",
-) -> dict:
-    """Multi-turn archive-tool rollouts and their main and permuted training rows (``forecasting.agent``), one H200."""
-    _prepare()
-    stats = str(Path(out_path).with_suffix(".stats.json"))
-    argv = [sys.executable, "-m", "forecasting.agent", "--data", data_path, "--split", split, "--limit", str(limit)]
-    argv += ["--out", out_path, "--train-out", train_out_path, "--permuted-out", permuted_out_path, "--stats", stats]
-    argv += ["--completions", str(completions), "--max-tokens", str(max_tokens)]
-    argv += ["--max-generation-seconds", str(max_generation_seconds), "--decision-share", str(decision_share)]
-    argv += ["--max-prompt-tokens", str(max_prompt_tokens)]
-    if adapter:
-        argv.extend(["--adapter", adapter])
-    if news_db:
-        argv.extend(["--news-db", news_db])
-    try:
-        _run(argv)
-    finally:
-        volume.commit()
-    return _read_json(Path(stats))
-
-
-@app.function(
-    image=vllm_image,
-    gpu="H200",
     timeout=5400,
     volumes=VOLUMES,
     secrets=[secret],
@@ -514,7 +470,7 @@ def answer_rollouts(
     max_tokens: int = 2048,
     max_generation_seconds: int = 3000,
 ) -> dict:
-    """G episodes per tool-history item (``forecasting.answer_sampling``), one H200."""
+    """G whole episodes per question item (``forecasting.answer_sampling``), one H200."""
     _prepare()
     argv = [sys.executable, "-m", "forecasting.answer_sampling", "--items", items_path, "--news-db", news_db]
     argv += ["--out", out_path, "--limit", str(limit), "--completions", str(completions)]

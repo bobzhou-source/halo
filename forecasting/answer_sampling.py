@@ -1,5 +1,5 @@
-"""G episodes per item of :mod:`forecasting.answer_rows` (a pilot question or a tool history), sampled on a local
-vLLM server from the base model or ``--adapter``.
+"""G whole episodes per question item of :mod:`forecasting.answer_rows`, sampled on a local vLLM server from the base
+model or ``--adapter``.
 
 ``python -m forecasting.answer_sampling --items ITEMS --news-db ARCHIVE --out SAMPLED``. Kept apart from the row
 builder so the serving image needs none of its dataset dependencies.

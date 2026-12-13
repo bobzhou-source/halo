@@ -1,4 +1,4 @@
-"""CPU tests for on-policy answer rows and their pre-training audit."""
+"""CPU tests for on-policy full-trajectory rows and their pre-training audit."""
 
 from collections import Counter
 
@@ -53,18 +53,18 @@ def _episode(content, *, search_turns=(), forced=False, prompt_tokens=100, answe
         "answer_reasoning_tokens": answer_reasoning_tokens,
         "tool_calls": calls,
         "forced": forced,
-        "turns": [{"prompt_tokens": prompt_tokens}],
+        "stop": "turns" if forced else "voluntary",
+        "context_tokens": 1000 * (len(search_turns) + 1),
+        "turns": [{"prompt_tokens": prompt_tokens}] * (len(search_turns) + 1),
         "messages": messages,
     }
 
 
-def _item(item_id, label, episodes, *, source="kalshi", kind="voluntary", calls=3):
+def _item(item_id, label, episodes, *, source="kalshi"):
     return {
         **_row(item_id, label, source),
-        "kind": kind,
-        "calls": calls,
-        "pilot_reasoning_tokens": 450,
-        "messages": [{"role": "user", "content": item_id}, {"role": "tool", "content": _DATED_HIT}],
+        "messages": [{"role": "system", "content": "forecast"}, {"role": "user", "content": item_id}],
+        "budget": {"tool_turns": search_env.MAX_TOOL_TURNS, "calls": agent.MAX_CALLS},
         "episodes": episodes,
     }
 
@@ -89,32 +89,16 @@ def test_select_cohort_is_balanced_per_source_and_stable_under_reordering_and_ex
     assert {row["id"] for row in chosen} - excluded <= revised_ids
 
 
-def test_answer_items_cut_after_the_last_dated_history_and_preserve_remaining_budget():
-    content = "<answer>0.7</answer>"
-    empty = 'No page matched "budget bill".'
-    pilots = answer_rows.pilot_items(
-        [_row(name, label) for name, label in [("forced", 1), ("voluntary", 0), ("empty", 1), ("no-call", 0)]]
-    )
-    episodes = [
-        _episode(content, search_turns=((_DATED_HIT,),) * search_env.MAX_TOOL_TURNS, forced=True),
-        _episode(content, search_turns=((_DATED_HIT, empty), (empty,))),
-        _episode(content, search_turns=((empty,),)),
-        _episode(content),
-    ]
-    for pilot, episode in zip(pilots, episodes, strict=True):
-        pilot["episodes"] = [episode]
-    forced, voluntary = answer_rows.answer_items(pilots)
-    assert (forced["id"], forced["kind"], forced["calls"]) == ("forced", "forced", 4)
-    assert forced["budget"] == {"tool_turns": 0, "calls": 0}
-    assert forced["messages"] == pilots[0]["messages"] + episodes[0]["messages"][:-2]
-    assert (voluntary["id"], voluntary["kind"], voluntary["calls"]) == ("voluntary", "voluntary", 3)
-    assert voluntary["budget"] == {"tool_turns": search_env.MAX_TOOL_TURNS - 2, "calls": agent.MAX_CALLS - 3}
-    assert voluntary["messages"] == pilots[1]["messages"] + episodes[1]["messages"][:-1]
-    assert voluntary["messages"][-1]["content"] == empty
-    assert voluntary["pilot_reasoning_tokens"] == 500
+def test_question_items_start_each_episode_at_the_question_under_the_safety_ceilings():
+    rows = [_row(name, label) for name, label in [("first", 1), ("second", 0)]]
+    items = answer_rows.question_items(rows)
+    assert [item["label"] for item in items] == [1, 0]
+    for row, item in zip(rows, items, strict=True):
+        assert item["messages"] == prompts.build_search_messages(row, prompts.training_variant(row["id"]))
+        assert item["budget"] == {"tool_turns": search_env.MAX_TOOL_TURNS, "calls": agent.MAX_CALLS}
 
 
-def test_kept_items_balance_each_source_after_filtering_long_and_all_search_groups():
+def test_kept_items_balance_each_source_after_filtering_long_groups():
     direct = _episode("<answer>0.6</answer>", prompt_tokens=100)
     long = _episode("<answer>0.2</answer>", prompt_tokens=101)
     search = _episode("<answer>0.5</answer>", search_turns=((_DATED_HIT,),))
@@ -130,46 +114,45 @@ def test_kept_items_balance_each_source_after_filtering_long_and_all_search_grou
     ]
     kept = answer_rows.kept_items(items, max_prompt_tokens=100)
     ids = {item["id"] for item in kept}
-    assert _source_labels(kept) == {("a", 0): 1, ("a", 1): 1, ("b", 0): 1, ("b", 1): 1}
-    assert {"no-a", "yes-b"} <= ids
-    assert not {"long-a", "search-b"} & ids
+    assert _source_labels(kept) == {("a", 0): 1, ("a", 1): 1, ("b", 0): 2, ("b", 1): 2}
+    assert {"no-a", "yes-b", "search-b"} <= ids
+    assert "long-a" not in ids
     assert answer_rows.kept_items(items[::-1], max_prompt_tokens=100) == kept[::-1]
 
 
-def test_training_rows_permute_only_outcomes_and_keep_the_first_assistant_turn():
-    forced = [_episode(f"<answer>{p}</answer>", forced=True) for p in (0.8, 0.2)]
-    direct = _episode("<answer>0.8</answer>")
-    continued = _episode("<answer>0.2</answer>", search_turns=((_DATED_HIT, _DATED_HIT),), forced=True)
-    items = [
-        _item("yes", 1, forced, kind="forced", calls=4),
-        _item("no", 0, [direct, continued], calls=3),
+def test_training_rows_complete_each_question_with_whole_episodes_and_permute_only_outcomes():
+    searched = [
+        _episode(f"<answer>{p}</answer>", search_turns=((_DATED_HIT,),) * turns, forced=forced)
+        for p, turns, forced in ((0.8, 1, False), (0.2, 9, True))
     ]
+    direct = _episode("<answer>0.8</answer>")
+    items = [_item("yes", 1, searched), _item("no", 0, [direct, searched[1]])]
     main = answer_rows.training_rows(items)
     shuffled = answer_rows.training_rows(items, shuffle_outcomes_seed=1)
-    assert [row["prompt"] for row in main] == [
-        [*items[0]["messages"], {"role": "user", "content": prompts.FINAL_NUDGE}],
-        items[1]["messages"],
-    ]
-    assert main[0]["completions"] == [[episode["messages"][-1]] for episode in forced]
-    assert main[1]["completions"] == [[direct["messages"][0]], [continued["messages"][0]]]
+    assert [row["prompt"] for row in main] == [item["messages"] for item in items]
+    assert main[0]["completions"] == [episode["messages"] for episode in searched]
+    assert main[1]["completions"] == [direct["messages"], searched[1]["messages"]]
+    assert main[0]["completions"][1][-3]["role"] == "tool" and main[0]["completions"][1][-2]["role"] == "user"
     for rows, labels in [(main, (1, 0)), (shuffled, (0, 1))]:
         assert rows[0]["rewards"] == [
-            rewards.search_reward(p, labels[0], forced=True, total_calls=4) for p in (0.8, 0.2)
+            rewards.search_reward(0.8, labels[0], forced=False, total_calls=1),
+            rewards.search_reward(0.2, labels[0], forced=True, total_calls=9),
         ]
         assert rows[1]["rewards"] == [
-            rewards.search_reward(0.8, labels[1], forced=False, total_calls=3),
-            rewards.search_reward(0.2, labels[1], forced=True, total_calls=5),
+            rewards.search_reward(0.8, labels[1], forced=False, total_calls=0),
+            rewards.search_reward(0.2, labels[1], forced=True, total_calls=9),
         ]
     assert [{**row, "rewards": permuted["rewards"]} for row, permuted in zip(main, shuffled, strict=True)] == shuffled
 
 
-def test_leaked_dates_checks_both_formats_in_the_prefix_and_continuations():
+def test_leaked_dates_checks_both_tool_formats_in_every_episode():
     search = {"role": "tool", "content": f"{_DATED_HIT}\n[N2] {_DUE} | Outcome — It passed."}
     fetch = {"role": "tool", "content": "[N3] Outcome\nPublished: 2026-02-02\n\nIt passed."}
-    clean = {**_row("clean", 0), "messages": [{"role": "tool", "content": _DATED_HIT}]}
-    search_leak = {**clean, "id": "search-leak", "messages": [search]}
+    clean_episode = {"messages": [{"role": "tool", "content": _DATED_HIT}]}
+    clean = {**_row("clean", 0), "episodes": [clean_episode, clean_episode]}
+    search_leak = {**clean, "id": "search-leak", "episodes": [clean_episode, {"messages": [search]}]}
     fetch_leak = {**clean, "id": "fetch-leak", "episodes": [{"messages": [fetch]}]}
-    quoted = {**clean, "id": "quoted", "messages": [{**fetch, "role": "assistant"}]}
+    quoted = {**clean, "id": "quoted", "episodes": [{"messages": [{**fetch, "role": "assistant"}]}]}
     assert answer_rows.leaked_dates([clean, search_leak, fetch_leak, quoted]) == ["search-leak", "fetch-leak"]
 
 
@@ -180,22 +163,25 @@ def _audit(items, *, train=None, max_prompt_tokens=0):
     return answer_rows.audit(items, rows, items if train is None else train, dev, fresh, 0.5, max_prompt_tokens)
 
 
-def test_audit_reports_low_answer_rate_short_reasoning_and_future_pages():
+def test_audit_reports_stops_low_answer_rate_short_reasoning_and_future_pages():
     good = _episode("<answer>0.8</answer>")
-    clean = [_item("yes", 1, [good]), _item("no", 0, [good])]
-    assert _audit(clean)["failures"] == []
+    forced = _episode("<answer>0.4</answer>", search_turns=((_DATED_HIT,),) * 2, forced=True)
+    report = _audit([_item("yes", 1, [good, forced]), _item("no", 0, [good, good])])
+    assert report["failures"] == []
+    assert report["voluntary_stop_rate"] == 0.75 and report["stops"] == {"voluntary": 3, "turns": 1}
+    assert report["turns_mean"] == 1.5 and report["tool_calls_mean"] == 0.5
     short = _episode("<answer>0.8</answer>", answer_reasoning_tokens=100)
     malformed = _episode("I cannot forecast.", answer_reasoning_tokens=100)
     late = f"[N2] {_DUE} | Result — The bill passed."
-    searched = _episode("<answer>0.3</answer>", search_turns=((late,),), answer_reasoning_tokens=900)
+    searched = _episode("<answer>0.3</answer>", search_turns=((late,),), answer_reasoning_tokens=200)
     report = _audit([_item("yes", 1, [short]), _item("no", 0, [malformed, searched])])
-    assert report["answer_rate"] == pytest.approx(1 / 3)
-    assert report["reasoning_tokens_mean"] == 100
-    assert report["leaked_histories"] == ["no"]
+    assert report["answer_rate"] == pytest.approx(2 / 3)
+    assert report["reasoning_tokens_mean"] == pytest.approx(400 / 3)
+    assert report["leaked_episodes"] == ["no"]
     assert report["failures"] == [
-        "answer_rate=0.3333 below 0.85",
-        "reasoning_tokens_mean=100 below 250",
-        "1 histories show a page dated on or after the due date",
+        "answer_rate=0.6667 below 0.85",
+        "reasoning_tokens_mean=133 below 250",
+        "1 episodes show a page dated on or after the due date",
     ]
 
 
