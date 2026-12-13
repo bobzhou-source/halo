@@ -52,6 +52,20 @@ _RUNTIME_LORA_KEY = "VLLM_ALLOW_RUNTIME_LORA_UPDATING"
 _TOKEN_ID_PREFIX = "token_id:"
 
 
+def _packed_order(item: tuple[str, torch.Tensor]) -> int:
+    """Send oversized banks alone, then pack expert biases before the smaller banks close the last buffer."""
+    name, tensor = item
+    if (
+        tensor.nbytes > PACKED_BUFFER_BYTES
+        and tensor.dtype != torch.float8_e4m3fn
+        and name.endswith((".experts.gate_up_proj", ".experts.down_proj"))
+    ):
+        return 0
+    if tensor.dtype == torch.bfloat16 and name.endswith((".experts.gate_up_proj_bias", ".experts.down_proj_bias")):
+        return 1
+    return 2
+
+
 class VLLMWeightSyncClient(WeightSyncClientBase):
     BACKEND_KEY = "vllm"
     BACKEND_NAME = "vLLM"
@@ -68,7 +82,7 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
     CHUNK_STAGER = PackedChunkStager
     # Each chunk is one update RPC, which ends in a device synchronize and overlaps nothing with the next, so a budget
     # of several packed buffers keeps the engine receiving one buffer while it loads the one before.
-    CHUNK_BYTES = resolve_chunk_budget(4096)
+    CHUNK_BYTES = resolve_chunk_budget(3072)
     # Each chunk packs into a fresh allocation, and the engine answers a declare only once it loaded the chunk.
     PIPELINES_CHUNKS = True
     PAUSE_ENDPOINT = "/pause"
@@ -390,15 +404,10 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
             self.complete_snapshots()
 
     def _broadcast_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool) -> None:
-        # The wire closes a buffer *after* crossing its limit. Put independent oversized expert banks first
-        # so the interleave output is the send buffer, not concatenated with the preceding layer's tail.
+        # The wire closes a buffer *after* crossing its limit. Two GPT-OSS layers then fill three slots:
+        # the two interleave outputs, uncopied, and both down banks with their biases, without a fourth send.
         if self._owns_stager:
-            chunk.sort(
-                key=lambda item: item[0].endswith((".experts.gate_up_proj", ".experts.down_proj"))
-                and item[1].nbytes > PACKED_BUFFER_BYTES
-                and item[1].dtype != torch.float8_e4m3fn,
-                reverse=True,
-            )
+            chunk.sort(key=_packed_order)
         super()._broadcast_chunk(chunk, final)
 
     def prepare_chunk_send(self, chunk: list[tuple[str, torch.Tensor]]) -> None:

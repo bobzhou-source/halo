@@ -79,7 +79,7 @@ def test_interleaved_banks_are_the_wire_buffers_even_after_a_small_layer_tail(mo
     client = offline_client(VLLMWeightSyncClient)
     gate = torch.arange(12, dtype=torch.bfloat16).reshape(2, 2, 3)
     banks = [interleave_gate_up(gate + offset, -gate) for offset in (0, 10)]
-    limit = gate.nbytes
+    limit = gate.nbytes + 12
     monkeypatch.setattr(vllm_module, "PACKED_BUFFER_BYTES", limit)
     monkeypatch.setattr(staging, "pack_tensors", partial(staging.pack_tensors, buffer_size_bytes=limit))
     declared, wire = [], []
@@ -91,16 +91,20 @@ def test_interleaved_banks_are_the_wire_buffers_even_after_a_small_layer_tail(mo
     client.prepare_chunk_send = lambda chunk: None
     client.declare_chunk = declare
     client.send_staged = lambda staged: wire.extend(staged.wire)
+    downs = [gate + 1, gate + 2]
     for i, bank in enumerate(banks):
-        client.update_named_param(f"{i}.bias", torch.tensor([i], dtype=gate.dtype))
         client.update_named_param(f"{i}.experts.gate_up_proj", bank, owned=True)
+        client.update_named_param(f"{i}.experts.down_proj", downs[i], owned=True)
+        client.update_named_param(f"{i}.experts.down_proj_bias", torch.tensor([i], dtype=gate.dtype))
     client._broadcast_chunk(client.drain_param_buffer(), final=True)
 
-    assert declared == ["0.experts.gate_up_proj", "1.experts.gate_up_proj", "0.bias", "1.bias"]
+    keys = ("gate_up_proj", "down_proj_bias", "down_proj")
+    assert declared == [f"{i}.experts.{key}" for key in keys for i in (0, 1)]
     for sent, bank in zip(wire[:-1], banks, strict=True):
         assert sent.data_ptr() == bank.data_ptr()
         assert torch.equal(sent.view(gate.dtype).view_as(bank), bank)
-    assert wire[-1].view(gate.dtype).tolist() == [0, 1]
+    expected = torch.cat((torch.tensor([0, 1], dtype=gate.dtype), downs[0].flatten(), downs[1].flatten()))
+    assert torch.equal(wire[-1].view(gate.dtype), expected)
 
 
 def test_a_snapshot_is_contiguous_and_on_the_requested_device():
@@ -226,7 +230,7 @@ def test_sglang_declares_one_request_per_chunk(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("value", "vllm", "sglang"), [(None, 4 * 2**30, 2**30), ("2048", 2 * 2**30, 2 * 2**30), ("0", 4 * 2**30, 2**30)]
+    ("value", "vllm", "sglang"), [(None, 3 * 2**30, 2**30), ("2048", 2 * 2**30, 2 * 2**30), ("0", 3 * 2**30, 2**30)]
 )
 def test_the_chunk_budget_is_read_once_from_the_env_in_megabytes(monkeypatch, value, vllm, sglang):
     """Set, it binds every engine; unset, each keeps its own: a vLLM chunk is one RPC that overlaps nothing with the

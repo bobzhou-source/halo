@@ -93,13 +93,12 @@ The push is **streamed**: an update is a sequence of declared chunks inside one 
 layerwise-reload phase); N × `/update_weights_from_distributed` inside a `/begin_weight_update` …
 `/end_weight_update` session between `/pause_generation` and `/continue_generation` on SGLang. The
 forwarding rank stages one chunk on its sync GPU, not the model (~800 GB at 400B): packed buffers on vLLM, typed
-chunks on SGLang, each the size of its chunk. A chunk is cut before `HALO_WEIGHT_SYNC_CHUNK_MB` is exceeded (4 GiB on
+chunks on SGLang, each the size of its chunk. A chunk is cut before `HALO_WEIGHT_SYNC_CHUNK_MB` is exceeded (3 GiB on
 vLLM, 1 GiB on SGLang when unset), and a larger tensor rides alone. vLLM's chunk is larger because each one is an
 update RPC that ends in a device synchronize: within it the engine receives one packed buffer (512 MiB, up to three in
 flight) while it loads the one before, and nothing overlaps across RPCs. A chunk staged in pinned host memory instead
 crosses PCIe twice before the NIC sees it: 19–24 GB/s against 53–80 GB/s staged on the device (8× B300 nodes over EFA;
-the vLLM rate measured on vLLM 0.26.0, the SGLang rate measured on SGLang 0.5.17). On gpt-oss-20b at EP2 the vLLM
-defaults push in 0.42 s against 0.55 s with 1 GiB chunks of two 1 GiB buffers (H200, `halo:vllm-0.32.0`).
+the vLLM rate measured on vLLM 0.26.0, the SGLang rate measured on SGLang 0.5.17).
 
 The sync's expert gather delivers each layer to the forwarding rank alone, over the EP group
 (`gather_cat_to_rank`: each peer broadcasts its own span in byte windows, bit exact, and peers other than the source
@@ -118,7 +117,9 @@ vLLM's packed buffers. At 397B with the default one layer ahead that is 12.9 + 1
 the fused bank's 8.6 GB, and 12.9 GB less at `HALO_WEIGHT_SYNC_GATHER_AHEAD=0`.
 A tensor made for the push can serve as its own snapshot. On a single vLLM server the sender puts oversized
 expert banks first in each chunk. Each then fills a wire buffer on its own, so the GPT-OSS gate/up interleave
-writes the bytes NCCL reads. The engine holds up to a chunk of received buffers until the layers in them load;
+writes the bytes NCCL reads. Two BF16 gpt-oss-20b layers fit in one 3 GiB chunk. Their gate/up banks take
+two buffers. Packing the biases before the down banks puts the rest in a third buffer instead of sending
+the last biases alone. The engine holds up to a chunk of received buffers until the layers in them load;
 lower `HALO_WEIGHT_SYNC_CHUNK_MB` to bound staging on both sides. vLLM's client pipelines its chunks: a middle chunk returns once
 declared and its broadcast queued, and lands (the engine's reply and the send's drain) before the next chunk is
 declared or the update closes. With a private stager the sender packs the next chunk before waiting for that
