@@ -1,5 +1,6 @@
 """The clinical-framing item contract: text hygiene, validation and deterministic JSONL bytes."""
 
+import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -28,6 +29,11 @@ GITHUB_FORMAT = JsonlFormat((", ", ": "), escape_line_breaks=False)
 def clean_text(text: str) -> str:
     """``text`` with CRLF and CR turned into LF and outer whitespace stripped; the content stays verbatim."""
     return str(text).replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def stable_rank(key: str) -> int:
+    """A seed-free integer drawn from ``key``: the deterministic sort and coin of item selection."""
+    return int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:16], 16)
 
 
 def word_count(text: str) -> int:

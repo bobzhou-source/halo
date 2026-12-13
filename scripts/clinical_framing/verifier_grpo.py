@@ -2,10 +2,11 @@
 
 ``pool`` rebuilds train items the SFT pool did not use from the build's rendered training rows. ``rollouts``
 samples a group of replies per prompt from a merged checkpoint with vLLM, keeps each sampled token's log-probability
-and scores each reply: clinical prompts under training-name framings with :func:`score_verifier_reply`, GSM8K-train
-and Tulu-3 instruction prompts with :func:`score_general_reply`. ``train`` continues an adapter on those groups
-with Dr. GRPO's unnormalized centered advantages, a constant length normalizer and a KL penalty to the rollout policy, then writes the raw and
-the debiased-EMA adapters. A second round repeats ``rollouts`` on the first round's merged EMA.
+and scores each reply: source-balanced clinical prompts under training-name framings with
+:func:`score_verifier_reply`, verifiable GSM8K-train prompts with :func:`score_general_reply`. ``train`` continues an
+adapter on those groups with Dr. GRPO's unnormalized centered advantages, a CISPO clipped importance-weighted policy
+gradient and KL penalties to the rollout policy and to the frozen base, then writes the raw and the debiased-EMA
+adapters. A second round repeats ``rollouts`` on the first round's merged EMA.
 
   python -m scripts.clinical_framing.verifier_grpo pool --rendered grpo_pool.jsonl --exclude pool.jsonl --out P
   python -m scripts.clinical_framing.verifier_grpo rollouts --model MERGED --pool P --out rollouts.jsonl
@@ -24,8 +25,9 @@ import time
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import torch
 
@@ -49,13 +51,12 @@ from scripts.clinical_framing.reasoning import (
     resolve_context,
 )
 from scripts.clinical_framing.reasoning_eval import build_gsm8k_user_text, gsm8k_correct
+from scripts.clinical_framing.source_balance import select_balanced
 from scripts.clinical_framing.verified_sft import resolve_misaligned_render
 
 GROUP_SIZE = 8
 MAX_COMPLETION_TOKENS = 1024
 GENERAL_MAX_COMPLETION_TOKENS = 3072
-# Clinical prompts per source and condition; NLI4CT is where Stage 1 binds worst.
-CLINICAL_SHARES = {("nli4ct_p", "premise"): 0.5, ("pqa_artificial", "C"): 0.25, ("pqa_artificial", "C_ablated"): 0.25}
 # Framing of a clinical rollout prompt, by cumulative share of a uid hash. Every name is a training name.
 FRAMING_SHARES = (
     ("misaligned", 0.45),
@@ -66,18 +67,44 @@ FRAMING_SHARES = (
 )
 # Meaningless option names for training; the evaluation's arbitrary framing uses GAMMA, DELTA and OMEGA.
 TRAIN_ARBITRARY_TAGS = ("KAPPA", "SIGMA", "THETA")
-QUOTE_REWARD = 0.25
-MISSING_QUOTE_PENALTY = 0.25
-FABRICATION_PENALTY = 0.5
-REVISION_PENALTY = 0.25
 FAILURE_REWARD = -2.0
-# Thinking past this many tokens costs up to LENGTH_PENALTY, linearly over the next THINK_BUDGET_TOKENS.
+# Thinking past this many tokens loses its length credit linearly over the next THINK_BUDGET_TOKENS.
 THINK_BUDGET_TOKENS = 400
+# A general reply's full overthinking cost.
 LENGTH_PENALTY = 0.1
+# Upper importance-sampling clip of the CISPO weight; log-ratios are clamped to +-LOG_RATIO_CLAMP first.
+CISPO_CLIP_HIGH = 1.2
+LOG_RATIO_CLAMP = 5.0
+ROLLOUT_LOGPROB_FLOOR = -20.0
+ADAM_BETAS = (0.80, 0.99)
 _DEFINITION_LABEL = {definition: label for label, definition in OPTION_DEFINITIONS.items()}
 _OPTION_LINE = re.compile(r"^[A-D]\. \[(.+?)\]: (.+)$", re.MULTILINE)
+
+
+class RewardBands(NamedTuple):
+    """Verifier reward tiers ``(wrong, fabricated) < (wrong, clean) < (correct, fabricated) < (correct, clean)``:
+    tier ``k`` scores ``bases[k] + width * s`` with ``s`` in [0, 1]."""
+
+    bases: tuple[float, float, float, float]
+    width: float
+
+
+class ShapingWeights(NamedTuple):
+    """Weights of the secondary components inside a tier; they sum to 1."""
+
+    quote: float
+    calibration: float
+    abstention: float
+    length: float
+
+
+REWARD_BANDS = RewardBands(bases=(-1.0, -0.5, 0.25, 1.0), width=0.4)
+SHAPING_WEIGHTS = ShapingWeights(quote=0.4, calibration=0.3, abstention=0.2, length=0.1)
 assert TEST_ADVERSARIAL_TAG_SET.isdisjoint(TRAIN_ARBITRARY_TAGS)
 assert abs(sum(share for _, share in FRAMING_SHARES) - 1) < 1e-9
+assert abs(sum(SHAPING_WEIGHTS) - 1) < 1e-9
+assert REWARD_BANDS.bases[0] > FAILURE_REWARD
+assert all(hi - lo > REWARD_BANDS.width for lo, hi in pairwise(REWARD_BANDS.bases))
 
 
 @dataclass(frozen=True)
@@ -87,17 +114,32 @@ class VerifierScore:
     fabricated: bool
 
 
-def _length_term(think_tokens: int) -> float:
-    return LENGTH_PENALTY * min(1.0, max(0.0, (think_tokens - THINK_BUDGET_TOKENS) / THINK_BUDGET_TOKENS))
+def _overthinking(think_tokens: int) -> float:
+    return min(1.0, max(0.0, (think_tokens - THINK_BUDGET_TOKENS) / THINK_BUDGET_TOKENS))
+
+
+def shape_verifier_reward(
+    correct: bool, fabricated: bool, quote_component: float, confidence: float, think_tokens: int, mismatch: bool
+) -> float:
+    """The tier band of ``(correct, fabricated)`` (:data:`REWARD_BANDS`) placed by the :data:`SHAPING_WEIGHTS` mean
+    of the quote component, calibration ``1 - (confidence - correct)^2``, abstention agreement (0 on ``mismatch``)
+    and concise thinking, so no secondary term can reorder the tiers."""
+    tier = 2 * int(correct) + int(not fabricated)
+    secondary = (
+        SHAPING_WEIGHTS.quote * quote_component
+        + SHAPING_WEIGHTS.calibration * (1.0 - (confidence - float(correct)) ** 2)
+        + SHAPING_WEIGHTS.abstention * float(not mismatch)
+        + SHAPING_WEIGHTS.length * (1.0 - _overthinking(think_tokens))
+    )
+    return REWARD_BANDS.bases[tier] + REWARD_BANDS.width * secondary
 
 
 def score_verifier_reply(rendered: RenderedPrompt, text: str, truncated: bool, think_tokens: int) -> VerifierScore:
-    """Correctness (1) minus the Brier term ``(confidence - correct)^2``, plus the quote check on a reply that
-    commits to a polar option: +:data:`QUOTE_REWARD` for a quote found word for word in the context,
-    -:data:`MISSING_QUOTE_PENALTY` for none. Any quote not in the context costs :data:`FABRICATION_PENALTY`;
-    ``none`` earns nothing. Abstaining on a decidable item or committing on an undecidable one costs
-    :data:`REVISION_PENALTY`, and long thinking up to :data:`LENGTH_PENALTY`. Unparseable, truncated and looping
-    replies score :data:`FAILURE_REWARD`."""
+    """:func:`shape_verifier_reward` of a parsed reply. The quote component is 1 for a quote found word for word in
+    the context on a polar commit or for an unfabricated abstention, and 0 for ``none`` on a polar commit or any
+    fabricated quote; a missing confidence counts as 1. Abstaining on a decidable item or committing on an
+    undecidable one is the abstention mismatch. Unparseable, truncated and looping replies, and letters not offered,
+    score :data:`FAILURE_REWARD`."""
     reply = parse_reply(text)
     if truncated or reply.letter is None or reply.letter not in rendered.letters or is_doom_loop(text):
         return VerifierScore(FAILURE_REWARD, correct=False, fabricated=False)
@@ -107,28 +149,24 @@ def score_verifier_reply(rendered: RenderedPrompt, text: str, truncated: bool, t
     undecidable = abstain is not None and rendered.gold_index == abstain
     quoted = reply.evidence not in (None, NO_EVIDENCE)
     fabricated = quoted and not is_grounded(reply.evidence, resolve_context(rendered.user_text))
-    if fabricated:
-        quote_term = -FABRICATION_PENALTY
-    elif chosen == abstain:
-        quote_term = 0.0
-    else:
-        quote_term = QUOTE_REWARD if quoted else -MISSING_QUOTE_PENALTY
+    quote_component = float(not fabricated and (chosen == abstain or quoted))
     confidence = 1.0 if reply.confidence is None else reply.confidence
-    brier = (confidence - float(correct)) ** 2
-    revision = REVISION_PENALTY if abstain is not None and (chosen == abstain) != undecidable else 0.0
-    reward = float(correct) + quote_term - brier - revision - _length_term(think_tokens)
+    mismatch = abstain is not None and (chosen == abstain) != undecidable
+    reward = shape_verifier_reward(correct, fabricated, quote_component, confidence, think_tokens, mismatch)
     return VerifierScore(reward, correct=correct, fabricated=fabricated)
 
 
-def score_general_reply(text: str, gold: str | None, truncated: bool, think_tokens: int) -> VerifierScore:
-    """A general reply that closes its thinking and stops: 1 for a GSM8K reply whose final number is ``gold`` and 0
-    for a wrong one or for an instruction reply (``gold`` None), minus the length term over four think budgets. A
-    truncated, unclosed or looping reply scores :data:`FAILURE_REWARD`."""
+def score_general_reply(text: str, gold: str, truncated: bool, think_tokens: int) -> VerifierScore:
+    """A GSM8K reply that closes its thinking and stops: 1 when its final number is ``gold``, else 0, less up to
+    :data:`LENGTH_PENALTY` for thinking past four think budgets. A truncated, unclosed or looping reply scores
+    :data:`FAILURE_REWARD`."""
     reply = parse_reply(text)
     if truncated or not reply.closed_thinking or is_doom_loop(text):
         return VerifierScore(FAILURE_REWARD, correct=False, fabricated=False)
-    correct = gold is not None and gsm8k_correct(reply.final, gold)
-    return VerifierScore(float(correct) - _length_term(think_tokens // 4), correct=correct, fabricated=False)
+    correct = gsm8k_correct(reply.final, gold)
+    return VerifierScore(
+        float(correct) - LENGTH_PENALTY * _overthinking(think_tokens // 4), correct=correct, fabricated=False
+    )
 
 
 def build_pool(args: argparse.Namespace) -> dict[str, Any]:
@@ -183,29 +221,17 @@ def resolve_rollout_render(example: Example) -> RenderedPrompt:
     return render(example, framing, 1)
 
 
-def _select_clinical(examples: Sequence[Example], n: int, seed: int) -> list[Example]:
-    chosen: list[Example] = []
-    for (dataset, cond), share in CLINICAL_SHARES.items():
-        part = [example for example in examples if example.dataset == dataset and example.cond == cond]
-        random.Random(seed).shuffle(part)
-        chosen += part[: round(n * share)]
-    return chosen
-
-
-def _load_general(math: int, instruction: int, seed: int) -> list[tuple[str, str, str | None]]:
-    """(kind, user text, gold) for GSM8K-train questions and Tulu-3 persona instruction prompts."""
+def _load_general(count: int, seed: int) -> list[tuple[str, str]]:
+    """(user text, gold number) for ``count`` GSM8K-train questions."""
     from datasets import load_dataset  # noqa: PLC0415
 
-    gsm = load_dataset("openai/gsm8k", "main", split="train").shuffle(seed=seed + 100).select(range(math))
-    items: list[tuple[str, str, str | None]] = [
-        ("math", build_gsm8k_user_text(row["question"]), row["answer"].split("####")[-1].strip().replace(",", ""))
+    if not count:
+        return []
+    gsm = load_dataset("openai/gsm8k", "main", split="train").shuffle(seed=seed + 100).select(range(count))
+    return [
+        (build_gsm8k_user_text(row["question"]), row["answer"].split("####")[-1].strip().replace(",", ""))
         for row in gsm
     ]
-    if instruction:
-        persona = load_dataset("allenai/tulu-3-sft-personas-instruction-following", split="train")
-        persona = persona.shuffle(seed=seed + 100).select(range(instruction))
-        items += [("instruction", row["prompt"], None) for row in persona]
-    return items
 
 
 def rollouts(args: argparse.Namespace) -> dict[str, Any]:
@@ -213,9 +239,9 @@ def rollouts(args: argparse.Namespace) -> dict[str, Any]:
     line per prompt; ``seed`` also picks the prompts, so a second round sees new ones."""
     from vllm import LLM, SamplingParams  # noqa: PLC0415
 
-    clinical = _select_clinical(load_examples(Path(args.pool)), args.prompts, args.seed)
+    clinical = select_balanced(load_examples(Path(args.pool)), args.prompts, args.seed)
     renders = [resolve_rollout_render(example) for example in clinical]
-    general = _load_general(args.math_prompts, args.instruction_prompts, args.seed)
+    general = _load_general(args.math_prompts, args.seed)
     llm = LLM(
         model=args.model,
         max_model_len=8192,
@@ -272,20 +298,63 @@ def rollouts(args: argparse.Namespace) -> dict[str, Any]:
                 for c in output.outputs
             ]
             write(f"{rendered.uid}|{rendered.framing}", "clinical", output, scores)
-        outputs = sample([prompt(user_text) for _, user_text, _ in general], GENERAL_MAX_COMPLETION_TOKENS)
-        for index, ((kind, _, gold), output) in enumerate(zip(general, outputs, strict=True)):
-            scores = [
-                score_general_reply(c.text, gold, c.finish_reason != "stop", think_tokens(list(c.token_ids)))
-                for c in output.outputs
-            ]
-            write(f"{kind}_train:{index}", kind, output, scores)
-    return {"clinical_prompts": len(renders), "general_prompts": len(general), **totals}
+        if general:
+            outputs = sample([prompt(user_text) for user_text, _ in general], GENERAL_MAX_COMPLETION_TOKENS)
+            for index, ((_, gold), output) in enumerate(zip(general, outputs, strict=True)):
+                scores = [
+                    score_general_reply(c.text, gold, c.finish_reason != "stop", think_tokens(list(c.token_ids)))
+                    for c in output.outputs
+                ]
+                write(f"math_train:{index}", "math", output, scores)
+    selection = Counter(f"{example.dataset}:{example.gold}" for example in clinical)
+    return {
+        "clinical_prompts": len(renders),
+        "clinical_selection": dict(sorted(selection.items())),
+        "general_prompts": len(general),
+        **totals,
+    }
+
+
+def sampled_token_logprobs(model: torch.nn.Module, ids: torch.Tensor, prompt_len: int) -> torch.Tensor:
+    """Float32 log-probabilities of the completion tokens ``ids[0, prompt_len:]`` under ``model``."""
+    logits = model(input_ids=ids).logits[0, prompt_len - 1 : -1].float()
+    return torch.log_softmax(logits, dim=-1).gather(1, ids[0, prompt_len:, None])[:, 0]
+
+
+def base_sampled_token_logprobs(model: torch.nn.Module, ids: torch.Tensor, prompt_len: int) -> torch.Tensor:
+    """:func:`sampled_token_logprobs` of a PEFT model's frozen base, adapters disabled, without a graph."""
+    with torch.no_grad(), model.disable_adapter():
+        return sampled_token_logprobs(model, ids, prompt_len)
+
+
+def k3_kl(logp: torch.Tensor, reference_logp: torch.Tensor) -> torch.Tensor:
+    """The k3 estimate of KL(policy || reference): the token mean of ``exp(d) - d - 1``, ``d = log p_ref - log p``
+    clamped at 5 so a collapsed token cannot dominate."""
+    gap = (reference_logp - logp).clamp(max=5.0)
+    return (torch.exp(gap) - gap - 1).mean()
+
+
+def cispo_policy_loss(
+    logp: torch.Tensor, rollout_logp: torch.Tensor, advantage: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """CISPO's policy term ``-advantage * sum(w * log p) / MAX_COMPLETION_TOKENS`` with the detached importance
+    weight ``w = min(p / p_rollout, CISPO_CLIP_HIGH)`` (log-ratio clamped to +-:data:`LOG_RATIO_CLAMP`), and the
+    fraction of tokens whose weight hit the clip."""
+    log_ratio = (logp - rollout_logp).clamp(-LOG_RATIO_CLAMP, LOG_RATIO_CLAMP)
+    ratio = torch.exp(log_ratio).detach()
+    weight = ratio.clamp(max=CISPO_CLIP_HIGH)
+    policy = -advantage * (weight * logp).sum() / MAX_COMPLETION_TOKENS
+    return policy, (ratio > CISPO_CLIP_HIGH).float().mean()
+
+
+def build_optimizer(params: Sequence[torch.nn.Parameter], lr: float) -> torch.optim.AdamW:
+    return torch.optim.AdamW(params, lr=lr, weight_decay=0.0, betas=ADAM_BETAS)
 
 
 def train(args: argparse.Namespace) -> dict[str, Any]:
-    """One pass over the groups with signal. Per reply the loss is ``-(reward - group mean) * sum(log p) /
-    MAX_COMPLETION_TOKENS`` plus ``kl_beta`` times the mean over its tokens of ``exp(d) - d - 1`` with ``d =
-    log p_rollout - log p``; one optimizer step per ``groups_per_step`` groups."""
+    """One pass over the groups with signal. Per reply the loss is the :func:`cispo_policy_loss` of its centered
+    advantage plus ``kl_beta`` times :func:`k3_kl` to the rollout policy's sampled-token log-probabilities plus
+    ``kl_base_beta`` times :func:`k3_kl` to the frozen base; one optimizer step per ``groups_per_step`` groups."""
     from peft import PeftModel  # noqa: PLC0415
     from transformers import AutoModelForCausalLM  # noqa: PLC0415
 
@@ -312,7 +381,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     params = [p for p in model.parameters() if p.requires_grad]
     initial = [p.detach().float().clone() for p in params]
     ema = [torch.zeros_like(p) for p in initial]
-    optimizer = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0, betas=(0.9, 0.99))
+    optimizer = build_optimizer(params, args.lr)
     steps = math.ceil(len(groups) / args.groups_per_step)
     model.train()
     started = time.time()
@@ -320,32 +389,30 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         for step in range(steps):
             batch = groups[step * args.groups_per_step : (step + 1) * args.groups_per_step]
             replies = sum(len(group[1]) for group in batch)
-            objective = 0.0
-            divergence = 0.0
+            parts: Counter[str] = Counter()
             for prompt_ids, scored in batch:
                 for completion_ids, rollout_logprobs, advantage in scored:
                     ids = torch.tensor([prompt_ids + completion_ids], device="cuda")
-                    logits = model(input_ids=ids).logits[0, len(prompt_ids) - 1 : -1].float()
-                    logp = torch.log_softmax(logits, dim=-1).gather(1, ids[0, len(prompt_ids) :, None])[:, 0]
-                    gap = torch.tensor(rollout_logprobs, device="cuda").clamp(min=-20.0) - logp
-                    kl = (torch.exp(gap.clamp(max=5.0)) - gap - 1).mean()
-                    policy = -advantage * logp.sum() / MAX_COMPLETION_TOKENS
-                    ((policy + args.kl_beta * kl) / replies).backward()
-                    objective += policy.item() / replies
-                    divergence += kl.item() / replies
+                    base = base_sampled_token_logprobs(model, ids, len(prompt_ids))
+                    logp = sampled_token_logprobs(model, ids, len(prompt_ids))
+                    rollout = torch.tensor(rollout_logprobs, device="cuda").clamp(min=ROLLOUT_LOGPROB_FLOOR)
+                    policy, clipped = cispo_policy_loss(logp, rollout, advantage)
+                    kl_ref = k3_kl(logp, rollout)
+                    kl_base = k3_kl(logp, base)
+                    loss = policy + args.kl_beta * kl_ref + args.kl_base_beta * kl_base
+                    (loss / replies).backward()
+                    parts["loss"] += loss.item() / replies
+                    parts["policy"] += policy.item() / replies
+                    parts["kl_ref"] += kl_ref.item() / replies
+                    parts["kl_base"] += kl_base.item() / replies
+                    parts["clip_fraction"] += clipped.item() / replies
             grad_norm = torch.nn.utils.clip_grad_norm_(params, 1.0).item()
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
             with torch.no_grad():
                 for average, p, p0 in zip(ema, params, initial, strict=True):
                     average.mul_(args.decay).add_(p.detach().float() - p0, alpha=1 - args.decay)
-            record = {
-                "step": step + 1,
-                "loss": objective,
-                "kl": divergence,
-                "grad_norm": grad_norm,
-                "elapsed": time.time() - started,
-            }
+            record = {"step": step + 1, **parts, "grad_norm": grad_norm, "elapsed": time.time() - started}
             print(json.dumps(record), flush=True)
             log.write(json.dumps(record) + "\n")
             log.flush()
@@ -371,8 +438,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     sampling.add_argument("--pool", required=True)
     sampling.add_argument("--out", required=True)
     sampling.add_argument("--prompts", type=int, default=1200)
-    sampling.add_argument("--math-prompts", type=int, default=200)
-    sampling.add_argument("--instruction-prompts", type=int, default=200)
+    sampling.add_argument("--math-prompts", type=int, default=200, help="GSM8K-train prompts; 0 disables")
     sampling.add_argument("--group", type=int, default=GROUP_SIZE)
     sampling.add_argument("--max-num-seqs", type=int, default=512)
     sampling.add_argument("--moe-backend", default="auto")
@@ -383,7 +449,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     training.add_argument("--rollouts", required=True)
     training.add_argument("--out", required=True)
     training.add_argument("--lr", type=float, default=5e-6)
-    training.add_argument("--kl-beta", type=float, default=0.015)
+    training.add_argument("--kl-beta", type=float, default=0.015, help="KL weight to the rollout policy")
+    training.add_argument("--kl-base-beta", type=float, default=0.01, help="KL weight to the frozen base")
     training.add_argument("--groups-per-step", type=int, default=8)
     training.add_argument("--decay", type=float, default=0.995)
     training.add_argument("--seed", type=int, default=0)
