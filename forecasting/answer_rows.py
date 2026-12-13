@@ -252,6 +252,8 @@ def audit(
     """Answer coverage, reasoning length, label balance, cohort provenance, base scores and train/eval separation
     of the sampled ``items`` and the ``rows`` built from them; ``failures`` lists every gate that does not hold."""
     kept = kept_items(items, max_prompt_tokens)
+    kept_ids = {item["id"] for item in kept}
+    trained = [row for row in train if row["id"] in kept_ids]
     completions = [completion[0] for row in rows for completion in row["completions"]]
     probabilities = []
     labels = []
@@ -292,7 +294,7 @@ def audit(
         "degenerate_rows": sum(max(row["rewards"]) == min(row["rewards"]) for row in rows),
         "leaked_histories": leaked_dates(items),
         "resolution_ranges": {"train": train_range, "dev": dev_range, "fresh": fresh_range},
-        "fresh_overlap": fresh_overlap(train + dev, fresh, threshold),
+        "fresh_overlap": fresh_overlap(trained + dev, fresh, threshold),
         "reasoning_samples": [episode["reasoning_content"] for episode in samples[:REASONING_SAMPLES]],
     }
     failures = []
