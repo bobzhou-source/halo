@@ -230,7 +230,8 @@ def test_sglang_declares_one_request_per_chunk(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("value", "vllm", "sglang"), [(None, 3 * 2**30, 2**30), ("2048", 2 * 2**30, 2 * 2**30), ("0", 3 * 2**30, 2**30)]
+    ("value", "vllm", "sglang"),
+    [(None, 4608 * 2**20, 2**30), ("2048", 2 * 2**30, 2 * 2**30), ("0", 4608 * 2**20, 2**30)],
 )
 def test_the_chunk_budget_is_read_once_from_the_env_in_megabytes(monkeypatch, value, vllm, sglang):
     """Set, it binds every engine; unset, each keeps its own: a vLLM chunk is one RPC that overlaps nothing with the
