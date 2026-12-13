@@ -1,0 +1,829 @@
+{
+ "base-dev": {
+  "n": 300,
+  "brier": 0.2859806466666666,
+  "log_score": -0.9672962106578943,
+  "ece": 0.2324133333333333,
+  "malformed_rate": 0.02666666666666667,
+  "murphy": {
+   "reliability": 0.06520291191847268,
+   "resolution": 0.028050791193670446,
+   "uncertainty": 0.2497222222222222
+  },
+  "usage": {
+   "completion_tokens_mean": 4168.683333333333,
+   "reasoning_tokens_mean": 2365.21,
+   "tool_calls_mean": 22.446666666666665,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.47,
+   "voluntary_stop_rate": 0.53,
+   "stops": {
+    "context": 99,
+    "voluntary": 159,
+    "turns": 40,
+    "calls": 2
+   },
+   "turns_mean": 15.613333333333333,
+   "context_tokens": {
+    "min": 7029.0,
+    "p50": 24194.0,
+    "p95": 27565.399999999998,
+    "max": 28937.0,
+    "n": 300.0
+   },
+   "episode_seconds": {
+    "min": 180.453,
+    "p50": 501.55899999999997,
+    "p95": 738.5672000000002,
+    "max": 974.146,
+    "n": 300.0
+   },
+   "forced_retry_rate": 0.07333333333333333
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "split": "dev_2026",
+  "seeds": [
+   0
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 1186.03,
+  "hardware": "H200 TP1",
+  "brier_by_seed": {
+   "0": 0.285980646666667
+  }
+ },
+ "dev-main-126-ema": {
+  "n": 300,
+  "brier": 0.2797497566666667,
+  "log_score": -0.9220425102117509,
+  "ece": 0.23060999999999998,
+  "malformed_rate": 0.02,
+  "murphy": {
+   "reliability": 0.058758284214515906,
+   "resolution": 0.028683134424286875,
+   "uncertainty": 0.2497222222222222
+  },
+  "usage": {
+   "completion_tokens_mean": 4136.666666666667,
+   "reasoning_tokens_mean": 2334.65,
+   "tool_calls_mean": 22.46,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.4866666666666667,
+   "voluntary_stop_rate": 0.5133333333333333,
+   "stops": {
+    "voluntary": 154,
+    "context": 97,
+    "turns": 49
+   },
+   "turns_mean": 15.636666666666667,
+   "context_tokens": {
+    "min": 6757.0,
+    "p50": 24088.5,
+    "p95": 27770.3,
+    "max": 29782.0,
+    "n": 300.0
+   },
+   "episode_seconds": {
+    "min": 242.035,
+    "p50": 725.2995,
+    "p95": 1032.86155,
+    "max": 1435.054,
+    "n": 300.0
+   },
+   "forced_retry_rate": 0.06
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-126/ema-adapter",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "split": "dev_2026",
+  "seeds": [
+   0
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 2155.6,
+  "hardware": "RTX 6000 PRO TP2 (n16)",
+  "brier_by_seed": {
+   "0": 0.2797497566666669
+  }
+ },
+ "dev-main-126": {
+  "n": 300,
+  "brier": 0.2947383666666666,
+  "log_score": -0.9773219695907908,
+  "ece": 0.25051999999999996,
+  "malformed_rate": 0.013333333333333334,
+  "murphy": {
+   "reliability": 0.0779109098320632,
+   "resolution": 0.030805239285244167,
+   "uncertainty": 0.2497222222222222
+  },
+  "usage": {
+   "completion_tokens_mean": 4004.3166666666666,
+   "reasoning_tokens_mean": 2243.84,
+   "tool_calls_mean": 21.946666666666665,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.43,
+   "voluntary_stop_rate": 0.5700000000000001,
+   "stops": {
+    "voluntary": 171,
+    "context": 84,
+    "turns": 44,
+    "calls": 1
+   },
+   "turns_mean": 15.403333333333334,
+   "context_tokens": {
+    "min": 7156.0,
+    "p50": 23100.0,
+    "p95": 27374.95,
+    "max": 29652.0,
+    "n": 300.0
+   },
+   "episode_seconds": {
+    "min": 112.487,
+    "p50": 435.07550000000003,
+    "p95": 604.66975,
+    "max": 850.994,
+    "n": 300.0
+   },
+   "forced_retry_rate": 0.04666666666666667
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-126",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "split": "dev_2026",
+  "seeds": [
+   0
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 1272.686,
+  "hardware": "H200 TP1",
+  "brier_by_seed": {
+   "0": 0.2947383666666669
+  }
+ },
+ "dev-main-63-ema": {
+  "n": 300,
+  "brier": 0.28028818666666666,
+  "log_score": -0.9491868630481682,
+  "ece": 0.21891999999999998,
+  "malformed_rate": 0.02666666666666667,
+  "murphy": {
+   "reliability": 0.05756344825429632,
+   "resolution": 0.026095970084306794,
+   "uncertainty": 0.2497222222222222
+  },
+  "usage": {
+   "completion_tokens_mean": 4217.4766666666665,
+   "reasoning_tokens_mean": 2397.8,
+   "tool_calls_mean": 22.486666666666668,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.5133333333333333,
+   "voluntary_stop_rate": 0.4866666666666667,
+   "stops": {
+    "context": 94,
+    "voluntary": 146,
+    "turns": 58,
+    "calls": 2
+   },
+   "turns_mean": 15.963333333333333,
+   "context_tokens": {
+    "min": 7019.0,
+    "p50": 24151.0,
+    "p95": 27471.1,
+    "max": 29048.0,
+    "n": 300.0
+   },
+   "episode_seconds": {
+    "min": 117.276,
+    "p50": 455.507,
+    "p95": 644.5625,
+    "max": 831.374,
+    "n": 300.0
+   },
+   "forced_retry_rate": 0.056666666666666664
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-63/ema-adapter",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "split": "dev_2026",
+  "seeds": [
+   0
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 1327.001,
+  "hardware": "H200 TP1",
+  "brier_by_seed": {
+   "0": 0.28028818666666677
+  }
+ },
+ "dev-main-63": {
+  "n": 300,
+  "brier": 0.2843816833333333,
+  "log_score": -0.9292722926223216,
+  "ece": 0.23632333333333336,
+  "malformed_rate": 0.02,
+  "murphy": {
+   "reliability": 0.06208117785196175,
+   "resolution": 0.026784861910446402,
+   "uncertainty": 0.2497222222222222
+  },
+  "usage": {
+   "completion_tokens_mean": 4155.1033333333335,
+   "reasoning_tokens_mean": 2364.5633333333335,
+   "tool_calls_mean": 22.286666666666665,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.4666666666666667,
+   "voluntary_stop_rate": 0.5333333333333333,
+   "stops": {
+    "context": 96,
+    "turns": 41,
+    "voluntary": 160,
+    "calls": 3
+   },
+   "turns_mean": 15.676666666666666,
+   "context_tokens": {
+    "min": 7282.0,
+    "p50": 23744.0,
+    "p95": 27531.55,
+    "max": 29701.0,
+    "n": 300.0
+   },
+   "episode_seconds": {
+    "min": 138.532,
+    "p50": 464.7125,
+    "p95": 620.7126,
+    "max": 934.827,
+    "n": 300.0
+   },
+   "forced_retry_rate": 0.056666666666666664
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-63",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "split": "dev_2026",
+  "seeds": [
+   0
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 1342.863,
+  "hardware": "H200 TP1",
+  "brier_by_seed": {
+   "0": 0.28438168333333363
+  }
+ },
+ "fresh-base": {
+  "n": 600,
+  "brier": 0.22844317168383332,
+  "log_score": -0.77308908845837,
+  "ece": 0.19406145,
+  "malformed_rate": 0.005,
+  "murphy": {
+   "reliability": 0.049222090907093785,
+   "resolution": 0.06370375340154288,
+   "uncertainty": 0.2451
+  },
+  "usage": {
+   "completion_tokens_mean": 4023.755,
+   "reasoning_tokens_mean": 2524.4683333333332,
+   "tool_calls_mean": 18.763333333333332,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.19166666666666668,
+   "voluntary_stop_rate": 0.8083333333333333,
+   "stops": {
+    "voluntary": 485,
+    "context": 77,
+    "turns": 30,
+    "calls": 8
+   },
+   "turns_mean": 12.386666666666667,
+   "context_tokens": {
+    "min": 5719.0,
+    "p50": 19053.5,
+    "p95": 27387.05,
+    "max": 29614.0,
+    "n": 600.0
+   },
+   "episode_seconds": {
+    "min": 117.06,
+    "p50": 560.6455,
+    "p95": 944.1392000000001,
+    "max": 1481.885,
+    "n": 600.0
+   },
+   "forced_retry_rate": 0.018333333333333333
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/fresh.jsonl",
+  "split": "fresh",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 3095.914,
+  "hardware": "RTX 6000 PRO TP2 (n16)",
+  "brier_by_seed": {
+   "0": 0.22032289000050007,
+   "1": 0.22764639505050002,
+   "2": 0.23736023000049994
+  }
+ },
+ "fresh-main-126-ema": {
+  "n": 600,
+  "brier": 0.22228345545016664,
+  "log_score": -0.7571267827694705,
+  "ece": 0.17700715000000003,
+  "malformed_rate": 0.016666666666666666,
+  "murphy": {
+   "reliability": 0.043657308722676515,
+   "resolution": 0.0616833992037583,
+   "uncertainty": 0.2451
+  },
+  "usage": {
+   "completion_tokens_mean": 4018.366666666667,
+   "reasoning_tokens_mean": 2456.983333333333,
+   "tool_calls_mean": 19.02,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.205,
+   "voluntary_stop_rate": 0.795,
+   "stops": {
+    "voluntary": 477,
+    "context": 90,
+    "turns": 30,
+    "calls": 3
+   },
+   "turns_mean": 12.551666666666666,
+   "context_tokens": {
+    "min": 5675.0,
+    "p50": 18881.5,
+    "p95": 27487.55,
+    "max": 29413.0,
+    "n": 600.0
+   },
+   "episode_seconds": {
+    "min": 97.667,
+    "p50": 387.9765,
+    "p95": 629.2075999999997,
+    "max": 986.329,
+    "n": 600.0
+   },
+   "forced_retry_rate": 0.04
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-126/ema-adapter",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/fresh.jsonl",
+  "split": "fresh",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 2169.093,
+  "hardware": "H200 TP1",
+  "brier_by_seed": {
+   "0": 0.22488201005000008,
+   "1": 0.21622738125050006,
+   "2": 0.22574097505000013
+  }
+ },
+ "fresh-permuted-126-ema": {
+  "n": 600,
+  "brier": 0.22038193502083497,
+  "log_score": -0.7451910446978409,
+  "ece": 0.1911047483333333,
+  "malformed_rate": 0.011666666666666667,
+  "murphy": {
+   "reliability": 0.04407874021574383,
+   "resolution": 0.0649974997436944,
+   "uncertainty": 0.2451
+  },
+  "usage": {
+   "completion_tokens_mean": 4034.713333333333,
+   "reasoning_tokens_mean": 2480.83,
+   "tool_calls_mean": 18.825,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.20166666666666666,
+   "voluntary_stop_rate": 0.7983333333333333,
+   "stops": {
+    "voluntary": 479,
+    "context": 91,
+    "turns": 26,
+    "calls": 4
+   },
+   "turns_mean": 12.475,
+   "context_tokens": {
+    "min": 5734.0,
+    "p50": 18319.5,
+    "p95": 27520.3,
+    "max": 31600.0,
+    "n": 600.0
+   },
+   "episode_seconds": {
+    "min": 97.07,
+    "p50": 383.35699999999997,
+    "p95": 662.1347,
+    "max": 1666.312,
+    "n": 600.0
+   },
+   "forced_retry_rate": 0.028333333333333332
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/permuted/checkpoint-126/ema-adapter",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/fresh.jsonl",
+  "split": "fresh",
+  "seeds": [
+   0,
+   1,
+   2
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 2179.859,
+  "hardware": "H200 TP1",
+  "brier_by_seed": {
+   "0": 0.21721027500000514,
+   "1": 0.2229608850500001,
+   "2": 0.22097464501250005
+  }
+ },
+ "gc-base": {
+  "tasks": {
+   "mmlu": {
+    "n": 300,
+    "base_accuracy": 0.8866666666666667
+   },
+   "gsm8k": {
+    "n": 300,
+    "base_accuracy": 0.95
+   },
+   "instructions": {
+    "n": 150,
+    "base_accuracy": 1.0
+   }
+  },
+  "overall": {
+   "n": 750,
+   "base_accuracy": 0.9346666666666666
+  },
+  "imports": {
+   "lm_eval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'lm_eval'"
+   },
+   "ifeval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'ifeval'"
+   },
+   "datasets": {
+    "importable": true,
+    "module": "datasets"
+   },
+   "numpy": {
+    "importable": true,
+    "module": "numpy"
+   },
+   "transformers": {
+    "importable": true,
+    "module": "transformers"
+   },
+   "openai": {
+    "importable": true,
+    "module": "openai"
+   },
+   "scipy": {
+    "importable": true,
+    "module": "scipy"
+   },
+   "vllm": {
+    "importable": true,
+    "module": "vllm"
+   }
+  },
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": "",
+  "seed": 0,
+  "reasoning_effort": "high",
+  "seconds": 170.405,
+  "design": "Fixed prefixes of cais/mmlu test (config all) and openai/gsm8k test (config main), plus 150 in-tree instruction checks. Accuracy uses the final content only. The difference CI is a paired item bootstrap, seed 0, 2000 resamples."
+ },
+ "gc-main-126-ema": {
+  "tasks": {
+   "mmlu": {
+    "n": 300,
+    "base_accuracy": 0.8866666666666667,
+    "trained_accuracy": 0.8966666666666666,
+    "difference": {
+     "point": 0.01,
+     "ci95": [
+      -0.01,
+      0.03
+     ],
+     "n": 300,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   },
+   "gsm8k": {
+    "n": 300,
+    "base_accuracy": 0.9466666666666667,
+    "trained_accuracy": 0.9433333333333334,
+    "difference": {
+     "point": -0.0033333333333333335,
+     "ci95": [
+      -0.013333333333333334,
+      0.006666666666666667
+     ],
+     "n": 300,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   },
+   "instructions": {
+    "n": 150,
+    "base_accuracy": 1.0,
+    "trained_accuracy": 1.0,
+    "difference": {
+     "point": 0.0,
+     "ci95": [
+      0.0,
+      0.0
+     ],
+     "n": 150,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   }
+  },
+  "overall": {
+   "n": 750,
+   "base_accuracy": 0.9333333333333333,
+   "trained_accuracy": 0.936,
+   "difference": {
+    "point": 0.0026666666666666666,
+    "ci95": [
+     -0.006666666666666667,
+     0.012
+    ],
+    "n": 750,
+    "n_resamples": 2000,
+    "seed": 0
+   }
+  },
+  "imports": {
+   "lm_eval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'lm_eval'"
+   },
+   "ifeval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'ifeval'"
+   },
+   "datasets": {
+    "importable": true,
+    "module": "datasets"
+   },
+   "numpy": {
+    "importable": true,
+    "module": "numpy"
+   },
+   "transformers": {
+    "importable": true,
+    "module": "transformers"
+   },
+   "openai": {
+    "importable": true,
+    "module": "openai"
+   },
+   "scipy": {
+    "importable": true,
+    "module": "scipy"
+   },
+   "vllm": {
+    "importable": true,
+    "module": "vllm"
+   }
+  },
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-126/ema-adapter",
+  "seed": 0,
+  "reasoning_effort": "high",
+  "seconds": 307.558,
+  "design": "Fixed prefixes of cais/mmlu test (config all) and openai/gsm8k test (config main), plus 150 in-tree instruction checks. Accuracy uses the final content only. The difference CI is a paired item bootstrap, seed 0, 2000 resamples."
+ },
+ "gc-permuted-126-ema": {
+  "tasks": {
+   "mmlu": {
+    "n": 300,
+    "base_accuracy": 0.9,
+    "trained_accuracy": 0.89,
+    "difference": {
+     "point": -0.01,
+     "ci95": [
+      -0.03333333333333333,
+      0.013333333333333334
+     ],
+     "n": 300,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   },
+   "gsm8k": {
+    "n": 300,
+    "base_accuracy": 0.9333333333333333,
+    "trained_accuracy": 0.94,
+    "difference": {
+     "point": 0.006666666666666667,
+     "ci95": [
+      -0.01,
+      0.02666666666666667
+     ],
+     "n": 300,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   },
+   "instructions": {
+    "n": 150,
+    "base_accuracy": 1.0,
+    "trained_accuracy": 1.0,
+    "difference": {
+     "point": 0.0,
+     "ci95": [
+      0.0,
+      0.0
+     ],
+     "n": 150,
+     "n_resamples": 2000,
+     "seed": 0
+    }
+   }
+  },
+  "overall": {
+   "n": 750,
+   "base_accuracy": 0.9333333333333333,
+   "trained_accuracy": 0.932,
+   "difference": {
+    "point": -0.0013333333333333333,
+    "ci95": [
+     -0.013333333333333334,
+     0.010666666666666666
+    ],
+    "n": 750,
+    "n_resamples": 2000,
+    "seed": 0
+   }
+  },
+  "imports": {
+   "lm_eval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'lm_eval'"
+   },
+   "ifeval": {
+    "importable": false,
+    "error": "ModuleNotFoundError: No module named 'ifeval'"
+   },
+   "datasets": {
+    "importable": true,
+    "module": "datasets"
+   },
+   "numpy": {
+    "importable": true,
+    "module": "numpy"
+   },
+   "transformers": {
+    "importable": true,
+    "module": "transformers"
+   },
+   "openai": {
+    "importable": true,
+    "module": "openai"
+   },
+   "scipy": {
+    "importable": true,
+    "module": "scipy"
+   },
+   "vllm": {
+    "importable": true,
+    "module": "vllm"
+   }
+  },
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/permuted/checkpoint-126/ema-adapter",
+  "seed": 0,
+  "reasoning_effort": "high",
+  "seconds": 261.917,
+  "design": "Fixed prefixes of cais/mmlu test (config all) and openai/gsm8k test (config main), plus 150 in-tree instruction checks. Accuracy uses the final content only. The difference CI is a paired item bootstrap, seed 0, 2000 resamples."
+ },
+ "probe-dev25": {
+  "n": 25,
+  "brier": 0.223548,
+  "log_score": -0.7177078488162332,
+  "ece": 0.20439999999999997,
+  "malformed_rate": 0.0,
+  "murphy": {
+   "reliability": 0.08695933333333333,
+   "resolution": 0.06559999999999999,
+   "uncertainty": 0.2016
+  },
+  "usage": {
+   "completion_tokens_mean": 4085.88,
+   "reasoning_tokens_mean": 2402.2,
+   "tool_calls_mean": 21.24,
+   "no_tool_rate": 0.0,
+   "forced_rate": 0.32,
+   "voluntary_stop_rate": 0.6799999999999999,
+   "stops": {
+    "voluntary": 17,
+    "context": 6,
+    "turns": 2
+   },
+   "turns_mean": 15.04,
+   "context_tokens": {
+    "min": 12217.0,
+    "p50": 24104.0,
+    "p95": 27038.800000000003,
+    "max": 27221.0,
+    "n": 25.0
+   },
+   "episode_seconds": {
+    "min": 75.116,
+    "p50": 132.688,
+    "p95": 156.77739999999997,
+    "max": 162.686,
+    "n": 25.0
+   },
+   "forced_retry_rate": 0.0
+  },
+  "search": true,
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "",
+  "backend": "vllm",
+  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "split": "dev_2026",
+  "seeds": [
+   0
+  ],
+  "reasoning_effort": "high",
+  "temperature": 0.7,
+  "top_p": 1.0,
+  "max_tokens": 4096,
+  "seconds": 244.302,
+  "hardware": "H200 TP1",
+  "brier_by_seed": {
+   "0": 0.223548
+  }
+ }
+}

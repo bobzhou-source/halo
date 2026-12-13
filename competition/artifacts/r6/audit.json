@@ -1,0 +1,65 @@
+{
+ "items": 1000,
+ "rows": 1000,
+ "episodes": 4000,
+ "mismatched_ids": [],
+ "answer_rate": 0.9725,
+ "voluntary_stop_rate": 0.6025,
+ "stops": {
+  "turns": 499,
+  "voluntary": 2410,
+  "context": 1065,
+  "calls": 26
+ },
+ "turns_mean": 14.72,
+ "tool_calls_mean": 21.4675,
+ "context_tokens": {
+  "min": 4538.0,
+  "p50": 22390.5,
+  "p95": 27549.199999999997,
+  "max": 32014.0,
+  "n": 4000.0
+ },
+ "reasoning_tokens_mean": 411.291,
+ "reasoning_tokens": {
+  "min": 13.0,
+  "p50": 296.5,
+  "p95": 1075.1499999999992,
+  "max": 4093.0,
+  "n": 4000.0
+ },
+ "kept_y_mean_by_source": {
+  "kalshi": 0.5,
+  "manifold": 0.5,
+  "polymarket": 0.5
+ },
+ "base_brier": 0.2346168979925,
+ "base_hi_wrong": 0.127,
+ "base_p_mean": 0.34044629820051414,
+ "base_malformed_rate": 0.0275,
+ "degenerate_rows": 1,
+ "leaked_episodes": [],
+ "resolution_ranges": {
+  "train": [
+   "2026-01-17",
+   "2026-08-31"
+  ],
+  "dev": [
+   "2026-09-01",
+   "2026-09-28"
+  ],
+  "fresh": [
+   "2026-10-01",
+   "2026-12-11"
+  ]
+ },
+ "fresh_overlap": [],
+ "reasoning_samples": [
+  "No news.\n\nGiven uncertainty, maybe we should give ~0.25.\n\nLet's think about calibration: If parliament approved April 6, and Biya is poised to appoint, typical appointment within weeks. 7 days left is short but possible. I'd say about 30% chance.\n\nThe question asks will appoint before April 30, 2026. Today April 23. That's 7 days.\n\nProbability of signature in next 7 days maybe 0.6, and appointment within days after signature maybe 0.7 => 0.42.\n\nBut also could be already signed but appointment delayed for selection. Could be 0.5.\n\nLet's pick 0.35.\n\nMaybe we should be more conservative: No news of signature after 17 days suggests delay. Maybe signature will happen after Pope visit, maybe late April. Could be April 25-28. Then appointment maybe immediate or within days. Could still make before April 30.\n\nLet's assume signature probability in next 7 days = 0.5. Appointment after signature within 7 days = 0.6. Combined ~0.3.\n\nI'll give 0.28.\n\nLet's output <answer>0.28</answer> or similar.\n\nMaybe 0.25.\n\nGiven lack of info, I'd go with 0.25.\n\nLet's choose 0.30 to reflect possibility.\n\nI'll produce answer: 0.30.\n\n",
+  "We have no direct price. We need to give probability estimate.\n\nGiven info:\n- Microsoft shares declined over 10% over past month as of Feb 3.\n- On Jan 29, Microsoft stock price slumped 10% (single day).\n- AI worries erase $1 trillion from big tech firms Feb 16.\n- Market context suggests continued downward pressure.\n\nRange $390-$400 is likely above current price. If price declined >10% in past month, and then further selloff mid-Feb, price likely below $390.\n\nWe need probability it closes $390-$400 on Feb 27.\n\nIf current price around Feb 21 is maybe ~$370-380, to get to $390-400 by Feb 27 would require ~3-8% rally in a week. Possible but not likely given trend.\n\nMaybe probability ~15%.\n\nCould be lower, like 10%.\n\nGiven uncertainty, pick ~0.12.\n\nLet's output <answer>0.12</answer> or 0.10.\n\nI think more conservative: 0.08.\n\nLet's choose 0.10.\n\n",
+  "Limited direct probability. Based on market sentiment, probability very low.\n\nWe could estimate ~ 3%.\n\nBetter to be calibrated. Given statements \"all but squelched hopes\", \"no longer expect\", \"swaps fully pricing in rate increase\", I'd say probability <5%. Maybe 2%.\n\nCould also consider political pressure from Trump. Trump repeatedly called for cuts. New chair Warsh may be more dovish? Some analysts thought first meeting under Warsh might be cut. Rabobank had higher confidence in June cut because first meeting. But inflation data changed.\n\nWe need synthesize.\n\nWe have contradictory signals: earlier Feb 51.7% probability. May 12: all but squelched hopes. May 5: markets no longer expect cut this year. June 5: swaps fully pricing rate increase by end 2026. June 11: no longer expect cut this year.\n\nThus by June 13, probability should be very low, maybe 1-5%.\n\nLet's pick 0.04? Could be 3%.\n\nGiven requirement to give decimal between 0 and 1. Use <answer>0.03</answer> maybe.\n\nConsider possibility of 25 bps cut despite hawkish data. Fed could still cut for political reasons? Unlikely.\n\nMaybe 0.05.\n\nI'll choose 0.04.\n\nLet's provide answer with reasoning.\n\nAlso need to ensure we cite sources. Might need to provide final answer.\n\nWe should output probability.\n\nMake final answer: <answer>0.04</answer> or 0.03.\n\nLet's pick 0.03.\n\nCheck sources: N216090 May 12: all but squelched hopes. N214223 May 5: markets no longer expect Fed to cut interest rates this year. N225389 June 5: swaps fully pricing rate increase. N227869 June 11: we no longer expect Fed to cut interest rates this year.\n\nThus probability ~ 3%.\n\nI'll output 0.03.\n\n",
+  "We have limited data. Need probability MSFT closes above $480 on Aug 17 2026.\n\nGiven today Aug 14, price likely around $450-470? Let's think.\n\nWe have market cap increase $450bn on July 30. If market cap post = $3.45T, price ~ $466 (assuming 7.4B shares). If price was $466 on July 30 close. Now Aug 14 is 10 trading days later. Could have moved.\n\nIf price is $466 on July 31, need to reach $480 on Aug 17. That's +3% in ~10 trading days. That's plausible.\n\nIf price is lower, say $440, need +9%.\n\nAlternative estimate using YTD down 18.3% as of July 29. If start of year price ~ $500? Let's try back-calc. If YTD down 18.3% as of July 29, and price on July 30 after 15.5% jump. Let P_July29 = P_start * (1 -0.183). P_July30 = P_July29 *1.155 = P_start *0.817*1.155 = P_start *0.9437. So price July 30 is about 5.6% below start of year.\n\nIf start of year price ~ $480? Then July 30 price ~ $452. That's plausible.\n\nIf start of year price ~ $500, July 30 ~ $472.\n\nWe know Jan 28 price ~ $481.66. That's close to start. So July 30 price ~ $481.66 *0.9437 = $454. So price ~ $454 on July 30.\n\nThat would make market cap increase $450bn inconsistent with shares outstanding. Let's see: price $454, market cap increase 15.5% => increase = 0.155 * pre-market cap. Pre-market cap = price_pre * shares. Price_pre = $454 /1.155 = $393. So increase = $61 per share * shares. If increase = $450bn, shares = $450bn / $61 \u2248 7.38bn. That's plausible! Wait earlier we computed increase $450bn = 0.15 * pre-market cap. That yields pre-market cap = $3T. If shares =7.38bn, pre-market cap = $393 *7.38bn = $2.90T. 15.5% increase = $0.45T. Yes consistent! So price $454 is consistent with $450bn increase.\n\nSo price July 30 \u2248 $454.\n\nNow what about Aug 14? Need price. If stock drifted up/down few percent over next two weeks, could be around $450-470.\n\nNeed probability > $480 on Aug 17 (Monday). That's about $26 above $454, ~5.7% gain over ~2.5 weeks. That's plausible but not certain.\n\nGiven typical volatility, daily vol ~2%. Over 10 trading days, standard deviation ~2% * sqrt(10) \u22486.3%. So 5.7% gain is about 0.9 sigma. Probability of being above +5.7% is about ~18%? Wait need probability price > $480. If current price on Aug 14 unknown. Let's assume price on Aug 14 is similar to July 30 price ~ $454 plus some drift. Could be $460.\n\nIf price on Aug 14 is $460, need +4.3% in one trading day (Aug 17). That's about 2 sigma (if daily vol 2%). Probability ~2.3%. If price is $470, need +2.1% => ~ ~ 16% chance? Actually 2.1% /2% =1.05 sigma => ~14.7% chance above.\n\nWe need estimate of current price on Aug 14. Might be slightly higher than July 30 due to market rally. Could be $470.\n\nGiven uncertainty, maybe probability around 10-20%.\n\nAlternative approach: Since Aug 17 is one trading day away, and price needs to be >$480. If price is around $460-470, probability of a >2% up day is perhaps ~20-30%.\n\nLet's assume price on Aug 14 is about $465 (midpoint). Need +3.2% to reach $480. With daily vol ~2-3%, probability of +3.2% is maybe ~20-25%.\n\nAlso could be weekend news causing gap. Hard.\n\nGiven lack of data, maybe we should assume price is around $450-460. Probability of closing above $480 in one day is low, maybe ~15%.\n\nLet's pick 0.15.\n\nCould be lower. Let's think about market context: After earnings rally, stock may have pulled back. Some articles Aug 10 about cheap tech. Might be still below $480.\n\nI think probability around 0.12-0.18.\n\nI'll give 0.15.\n\nLet's output <answer>0.15</answer>.",
+  "No more tool calls are available; do not call a tool. Give final forecast now.\n\nWe need probability that Domino's reports above 7235 total US stores in Q2 2026.\n\nWe have no direct data. We need to reason.\n\nWe know as of July 2024, Domino's had ~20,600 global stores. US stores likely ~7,000. Need threshold 7,235.\n\nDomino's US store growth has slowed. In 2024, they guided for ~175 stores annually in US between now and 2028. That is from article N16851: \"Domino's expects to open 175 stores annually in the US between now and 2028\". That suggests net US openings ~175 per year. Starting from ~7,000 in mid-2024, by mid-2026 (2 years) increase ~350. Could reach 7,350. That would be above 7,235.\n\nBut also they had challenges, and US openings may be slower. The 175 annually is expectation. Could be net openings, maybe 175 per year. From mid-2024 to mid-2026 is 2 years => +350. If starting at ~7,000, reach ~7,350. That exceeds 7,235.\n\nHowever we need total US stores in Q2 2026, which ends June 30 2026. If they started 2024 with about 6,975 US stores? Let's try find actual number. Might be 6,991 at end of 2023? Could search memory: Domino's 2023 10-K: US stores 6,947? Let's assume around 7,000.\n\nIf annual net increase 175, then by end of 2025 +175, end of 2026 +350. Q2 2026 is halfway through 2026, so + ~262? Actually from end 2024 to mid 2026 is ~1.5 years. 175*1.5 = 262. So 7,000+262=7,262 <7,235? Actually 7,262 >7,235. Slightly above.\n\nBut the guidance may be for openings, not net. Could be gross openings minus closures. Net may be lower.\n\nAlso the threshold 7,235 is specific. Might be just above current. Could be a market designed to be uncertain.\n\nGiven lack of data, we need probability. We have no direct store count as of Q1 2026. Could infer from article May 8 2026 referencing Q1 results. No store count.\n\nMaybe we can use typical reporting: Domino's reports number of stores in earnings release. Q1 2026 earnings would have been released late April 2026. Could have store count. We haven't found it.\n\nGiven uncertainty, we might assign probability ~0.5? But need reason.\n\nAlternative: Could be that Domino's US store count is relatively flat, and 7,235 is higher than current. If current is ~7,000-7,100, reaching 7,235 in 18 months requires ~135-235 net increase. At 175 per year, plausible.\n\nLet's assume US stores at end of 2024 ~7,050? Actually need estimate.\n\nLet's try find actual data via memory: I recall Domino's had 6,985 US stores at end of 2022, 6,  7,  ... Hmm.\n\nBetter approach: Use web search results we have: article N16851 says Domino's expects to open 175 stores annually in the US between now and 2028. That is from July 2024. So expectation is 175 per year.\n\nIf they expect to open 175 annually, net may be ~175. So from July 2024 to June 2026 is ~2 years. So increase ~350. If they had ~7,000 in July 2024, they'd have ~7,350 in June 2026. That's above 7,235.\n\nBut also they temporarily suspended guidance metric of 1,100+ global net stores. US may be okay.\n\nGiven that, probability maybe >0.6.\n\nBut also there is risk of closures. Could be slower.\n\nLet's assume distribution. Mean maybe 7,260, std dev maybe 100. Probability above 7,235 maybe ~0.6.\n\nAlternatively, threshold 7,235 is quite specific. Might be based on current count + expected growth. Could be ~50% probability.\n\nGiven limited information, we could give probability ~0.55.\n\nWe must output <answer>P</answer>. Choose maybe 0.55 or 0.6.\n\nWe need to be calibrated. Given uncertainty and no direct data, maybe 0.5.\n\nBut the question asks will report above 7235 total US stores in Q2 2026. Since today is July 13 2026, Q2 earnings not yet released (typically late July). So we are forecasting near-term. If guidance is 175 annual openings, and current ~7,100, then likely above 7,235.\n\nLet's assume as of Q4 2024, US stores ~7,000. By Q2 2026, ~1.5 years later, +~260 = 7,260 >7,235.\n\nProbability maybe 0.65.\n\nI'll go with 0.60.\n\nLet's output <answer>0.60</answer>.\n\n"
+ ],
+ "failures": []
+}

@@ -1,0 +1,75 @@
+# Offline GRPO — Muse Glimmer 30B light LoRA (r16) on whole on-policy search episodes (forecasting/answer_rows.py),
+# one GPU. Rows are prompt / completions / rewards / reasoning_effort / tools. A prompt is a question; each of its
+# four completions is one full episode the base model ran on it with web_search and fetch_page, from the first
+# assistant turn to the final <answer>. Tool replies and the final-answer nudge in a completion carry no loss
+# (offline GRPO masks every non-assistant message of a multi-turn completion), so every tool-call turn and the answer
+# turn share the episode's centered advantage. The reward is a strictly proper Brier + clipped-log forecast term
+# minus forced-answer and excess-call costs (forecasting/rewards.py search_reward). dataset is a string because a
+# str|list field cannot be a CLI override.
+# Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline <this config> -n 1
+#
+# Held by the field default, so they are not restated (the examples parse gate rejects a no-op line):
+# policy_gradient_formulation: prob_weighted
+# max_grad_norm: 1.0
+# report_to: none
+# bf16 stays on unless fp16 is set.
+# LoRA uses ModelArguments defaults: rank 16, alpha 32.
+
+# --- Model ---
+model_name_or_path: meta-models/Muse-Glimmer-30B
+model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+use_liger_kernel: false
+
+# --- Dataset ---
+dataset: /r4/r6/out/main.jsonl
+
+# --- Offline GRPO ---
+loss_type: dr_grpo
+initial_min_log_prob: -0.5
+kl_beta: 0.015
+advantage_method: centered
+drop_degenerate_groups: true
+use_chunked_grpo_logprobs: true
+polyak_ema_decay: 0.995
+
+# --- Training (one epoch; a save every twelfth of it, so every third save is a quarter checkpoint) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.5e-5
+lr_scheduler_type: cosine
+warmup_steps: 10
+adam_beta1: 0.80
+adam_epsilon: 1.0e-5
+
+# --- Sequence lengths (an episode stops by 26k of the 32k serving context) ---
+max_prompt_length: 2048
+max_completion_length: 30720
+
+# --- Output ---
+output_dir: /r4/r6/checkpoints/main
+save_steps: 0.0834
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+
+# --- Data ---
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- LoRA ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(original_attention\.)?(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Chat template ---
+chat_template: jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja
+force_chat_template: true
+reasoning_effort_field: reasoning_effort
+tools_field: tools
+generate_eval_examples: false
