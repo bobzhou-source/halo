@@ -8,6 +8,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 import torch
+import triton
+import triton.language as tl
 
 # Fused 3-D expert tensor names (dim 0 = expert) as an HF checkpoint spells them, longest first so a suffix
 # matcher never reads a ``_bias`` name as its weight. ``up_proj`` is a gateless expert's bank.
@@ -76,12 +78,46 @@ class ExpertLayout:
             )
 
 
+@triton.jit(do_not_specialize=["n"])
+def _interleave_gate_up_kernel(gate, up, out, n, BLOCK: tl.constexpr):
+    idx = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+    low = tl.load(gate + idx, idx < n, 0).to(tl.uint32)
+    high = tl.load(up + idx, idx < n, 0).to(tl.uint32)
+    # CUDA stores the low word first. Integer loads preserve even signaling NaN payloads.
+    tl.store(out + idx, low | (high << 16), idx < n)
+
+
 def interleave_gate_up(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
     """``[g0, u0, g1, u1, ...]`` along the last axis, for weights ``[E, H, M]`` and biases ``[E, M]`` alike."""
     interleaved = torch.empty(*gate.shape[:-1], 2 * gate.shape[-1], device=gate.device, dtype=gate.dtype)
+    if (
+        gate.is_cuda
+        and gate.device == up.device
+        and gate.dtype == up.dtype == torch.bfloat16
+        and gate.shape == up.shape
+        and gate.is_contiguous()
+        and up.is_contiguous()
+        and not (torch.is_grad_enabled() and (gate.requires_grad or up.requires_grad))
+        and not (gate.is_neg() or up.is_neg())
+        and 0 < gate.numel() < 2**31
+    ):
+        n = gate.numel()
+        block = 1024
+        with torch.cuda.device(gate.device):
+            _interleave_gate_up_kernel[(triton.cdiv(n, block),)](
+                gate.view(torch.uint16), up.view(torch.uint16), interleaved.view(torch.uint32), n, BLOCK=block
+            )
+        return interleaved
     interleaved[..., ::2] = gate
     interleaved[..., 1::2] = up
     return interleaved
+
+
+def warmup_interleave_gate_up(device: torch.device | str) -> None:
+    """Compile and load the CUDA BF16 interleave before the first expert push."""
+    if torch.device(device).type == "cuda":
+        sample = torch.zeros(16, device=device, dtype=torch.bfloat16)
+        interleave_gate_up(sample, sample)
 
 
 def split_interleaved_gate_up(interleaved: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
