@@ -12,6 +12,7 @@ import torch
 from transformers import Qwen4MoeTextConfig
 
 from halo.env import parse_flag
+from halo.models.moe.expert_layout import warmup_interleave_gate_up
 from halo.models.moe.family_specs import INKLING2, INKLING2_ATTENTION_LINEARS, MUSE_SPARK
 from halo.weight_sync.chunking import describe_chunk, resolve_chunk_budget
 from halo.weight_sync.clients.base import (
@@ -325,6 +326,8 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
     def prepare_local_formation(
         self, master_address: str, listener: RendezvousListener, world_size: int
     ) -> Callable[[], PyNcclCommunicator]:
+        if self._sync_device is not None and torch.cuda.is_available():
+            warmup_interleave_gate_up(self._sync_device)
         self._unique_id_store = UniqueIdStore.create(host=master_address, listener=listener, world_size=world_size)
         # ncclCommInitRank blocks with no deadline, so it runs beside the engine's join, not ahead of it.
         return partial(PyNcclCommunicator, self._unique_id_store, device=self._sync_device)

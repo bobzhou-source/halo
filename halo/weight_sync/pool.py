@@ -10,7 +10,6 @@ from typing import Any
 
 import torch
 
-from halo.models.moe.expert_layout import warmup_interleave_gate_up
 from halo.weight_sync.chunking import resolve_sync_device, snapshot_to_sync_device
 from halo.weight_sync.clients.base import WeightSyncClientBase
 from halo.weight_sync.clients.server_calls import map_concurrently
@@ -83,8 +82,6 @@ class WeightSyncPool:
             return
 
         device = resolve_sync_device(device)
-        if torch.cuda.is_available():
-            warmup_interleave_gate_up(device)
         probed = self._settle_auto_topology() if self._topology == "auto" else None
         if self._topology == "single_group":
             self._init_group(device, probed)
