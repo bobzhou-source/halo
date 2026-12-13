@@ -111,9 +111,7 @@ class UpdateStream(ABC):
         chunk, held = split_co_loaded(self._param_buffer, self._co_load_groups)
         if not chunk:
             return
-        # Completed before the quiesce, so a sticky CUDA error here leaves the engine serving.
-        self.complete_snapshots()
-        self._open_update()
+        self._prepare_flush()
         self._transmit_chunk(chunk)
         # Dropped only once on the wire, as a replayable failed chunk is re-sent by the reconnect path.
         self._param_buffer = held
@@ -145,6 +143,11 @@ class UpdateStream(ABC):
         # Non-zero means the engine is partly rewritten.
         self._chunks_sent = 0
         self._snapshot_event: torch.cuda.Event | None = None
+
+    def _prepare_flush(self) -> None:
+        """Finish copies before a worker thread can stage the chunk on another stream."""
+        self.complete_snapshots()
+        self._open_update()
 
     def _open_update(self) -> None:
         if self._update_open:

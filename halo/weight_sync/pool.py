@@ -10,6 +10,7 @@ from typing import Any
 
 import torch
 
+from halo.models.moe.expert_layout import warmup_interleave_gate_up
 from halo.weight_sync.chunking import resolve_sync_device, snapshot_to_sync_device
 from halo.weight_sync.clients.base import WeightSyncClientBase
 from halo.weight_sync.clients.server_calls import map_concurrently
@@ -63,6 +64,7 @@ class WeightSyncPool:
         # Servers known to have restarted whose client still holds the old peer's communicator.
         self._restarted_urls: set[str] = set()
         self._client_cls = client_cls
+        self._chunk_bytes = getattr(client_cls, "CHUNK_BYTES", WeightSyncClientBase.CHUNK_BYTES)
         validate_sync_topology(topology, server_configs)
         self._group_host = resolve_group_host(server_configs) if topology == "single_group" else None
         self._topology: SyncTopologySetting = topology
@@ -81,6 +83,8 @@ class WeightSyncPool:
             return
 
         device = resolve_sync_device(device)
+        if torch.cuda.is_available():
+            warmup_interleave_gate_up(device)
         probed = self._settle_auto_topology() if self._topology == "auto" else None
         if self._topology == "single_group":
             self._init_group(device, probed)
@@ -120,6 +124,8 @@ class WeightSyncPool:
 
     def scope_co_load_groups(self, module_names: Iterable[str]) -> None:
         """Narrow every client's co-load groups to the pushed model, rebuilt clients included."""
+        if getattr(self._client_cls, "CO_LOADED_PARAM_GROUPS", None) == ():
+            return
         self._co_load_module_names = tuple(module_names)
         for client in self._clients:
             client.scope_co_load_groups(self._co_load_module_names)
@@ -155,7 +161,7 @@ class WeightSyncPool:
             weights,
             device=self._device,
             buffered_bytes=self._buffered_bytes,
-            budget=self._client_cls.CHUNK_BYTES,
+            budget=self._chunk_bytes,
             flush=self._flush_chunk_to_every_server,
             owned=owned,
         )

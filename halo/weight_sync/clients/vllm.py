@@ -369,6 +369,23 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         if self._transport is not None:
             self._transport.abort()
 
+    def _prepare_flush(self) -> None:
+        event = self._snapshot_event
+        if not self._owns_stager or event is None:
+            super()._prepare_flush()
+            return
+        # Private staging runs on this stream, as does re-buffering after a failed open. The sender
+        # waits on the staged chunk's ready event, so middle chunks need no host wait.
+        torch.cuda.current_stream(event.device).wait_event(event)
+        self._open_update()
+
+    def _quiesce(self) -> None:
+        super()._quiesce()
+        if self._owns_stager and self._snapshot_event is not None:
+            # Overlap copies with the identity check and pause. A failed copy can still undo the
+            # pause here, before opening the session unloads the model.
+            self.complete_snapshots()
+
     def _broadcast_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool) -> None:
         # The wire closes a buffer *after* crossing its limit. Put independent oversized expert banks first
         # so the interleave output is the send buffer, not concatenated with the preceding layer's tail.
