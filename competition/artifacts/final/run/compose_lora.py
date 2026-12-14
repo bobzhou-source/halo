@@ -43,5 +43,16 @@ save_file(merged, out / "adapter_model.safetensors", metadata={"format": "pt"})
 for extra in ("README.md",):
     if (first / extra).exists():
         shutil.copy(first / extra, out / extra)
-print(json.dumps({"out": str(out), "tensors": len(merged), "r": rank, "lora_alpha": config["lora_alpha"],
-                  "base": config["base_model_name_or_path"], "revision": config.get("revision")}))
+sys.stdout.write(
+    json.dumps(
+        {
+            "out": str(out),
+            "tensors": len(merged),
+            "r": rank,
+            "lora_alpha": config["lora_alpha"],
+            "base": config["base_model_name_or_path"],
+            "revision": config.get("revision"),
+        }
+    )
+    + "\n"
+)
