@@ -53,7 +53,6 @@ Halo's checkpoint scopes, centered RMS norm and fused GLU kernels, PyTorch and P
 ## Platforms used
 
 - Modal: earlier H200 experiments and CPU tests, about $33. The reported comparison, profiles and tests ran on 1 x H200 GPU, with $0 additional Modal spend.
-- Lovable: hosts the writeup.
 
 ## Limits
 
