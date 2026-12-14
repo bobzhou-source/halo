@@ -1,6 +1,6 @@
 {
-  "source": "colby:/home/qzhou29/halo-w3c-h200/eval_w3c_clean_full (metrics.json + replies.jsonl)",
-  "model": "/home/qzhou29/halo-w3c-h200/merged_w3c_clean",
+  "source": "/work/halo-w3c-h200/eval_w3c_clean_full (metrics.json + replies.jsonl)",
+  "model": "/work/halo-w3c-h200/merged_w3c_clean",
   "temperature": 0.0,
   "max_tokens": 6144,
   "notes": "Public split = 10,228 canonical-framing rows (seed null). fabrication_rate_of_items = fabricated quotes / all items; verbatim_cite_rate = grounded quotes / all items. PubMedQA C_ablated removes the deciding context, so the correct reply is the abstain option without a quote.",

@@ -1,4 +1,4 @@
-"""Wave 3 off-image tooling for a single 80 GB GPU (Colab H100, Colby A100): light LoRA SFT of Nemotron 3.5
+"""Wave 3 off-image tooling for a single 80 GB GPU (H100, A100): light LoRA SFT of Nemotron 3.5
 Lightning with a debiased Polyak EMA of the adapter, self-distilled general replay rows, and the adapter merge
 the vLLM evaluation loads. Plain transformers + PEFT; the Halo image is not needed.
 

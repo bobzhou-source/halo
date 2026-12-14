@@ -1,4 +1,4 @@
-"""The W3c GRPO pool: labelled biomedical verification sources, decontaminated and balanced by source and class.
+"""The wave-3 GRPO pool: labelled biomedical verification sources, decontaminated and balanced by source and class.
 
   python -m scripts.clinical_framing.rl_pool --sources-raw RAW --scifact-raw SCIFACT --nli-pool rl_pool.jsonl \
       --atlantic atlantic_med_pairs.jsonl --eval-dir EVAL --sft-pool pool.jsonl --out rl_pool_w3c.jsonl
