@@ -16,7 +16,7 @@ from halo.models.kernel_warmups import warm_registered_kernels
 from tests.common.harness import gpu_test_main, record_check
 from tests.common.models import TINY_MUSE_GLIMMER_TEXT_CONFIG
 from tests.common.numerics import fro_rel_err
-from tests.gpu.kernels.test_frozen_head_loss import test_frozen_head_score_matches_stock
+from tests.gpu.kernels.frozen_head_loss import test_frozen_head_score_matches_stock
 
 KNOB = "HALO_MUSE_GLIMMER_KERNELS"
 # The tiny model's width, one off the kernel's 512 tile, and the release's.
