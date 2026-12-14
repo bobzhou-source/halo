@@ -18,6 +18,7 @@ import math
 import re
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from forecasting import agent, generate, prompts
