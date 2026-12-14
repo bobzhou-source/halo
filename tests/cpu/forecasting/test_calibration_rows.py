@@ -86,6 +86,18 @@ def test_rewarded_completion_differs_only_by_the_calibration_line_and_answer():
     assert (match.group(1), match.group(2)) == ("0.90", "0.75")
 
 
+def test_retarget_contrasts_the_old_map_line_with_the_new_map_and_drops_unchanged_pairs():
+    row = calibration_rows.episode_row(_item(), _episode(), _count, 10_000)
+    old = row["completions"][1][-1]
+    moved = calibration_rows.retarget_row(row, slope=0.46, intercept=0.55)
+    assert moved["rewards"] == [0.0, 1.0]
+    assert moved["completions"][0] == [old]
+    new = moved["completions"][1][-1]
+    assert {k: v for k, v in new.items() if k != "content"} == {k: v for k, v in old.items() if k != "content"}
+    assert new["content"].endswith("shrink it: 0.83.\n<answer>0.83</answer>")
+    assert calibration_rows.retarget_row(row, slope=0.5, intercept=0.0) is None
+
+
 def test_prompt_keeps_only_the_latest_whole_exchanges_within_budget_and_the_nudge():
     episode = _episode(forced=True, tool_words=(50, 5, 5))
     question = _item()["messages"]

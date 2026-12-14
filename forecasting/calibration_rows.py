@@ -43,9 +43,9 @@ def calibrate(p: float, slope: float = SLOPE, intercept: float = INTERCEPT) -> f
     return 1.0 / (1.0 + math.exp(-z))
 
 
-def calibration_text(p: float) -> str:
-    """The final-turn content of the rewarded completion: the calibration line, then the shrunk answer."""
-    shrunk = calibrate(p)
+def calibration_text(p: float, slope: float = SLOPE, intercept: float = INTERCEPT) -> str:
+    """The final-turn content of the rewarded completion: the calibration line, then the mapped answer."""
+    shrunk = calibrate(p, slope, intercept)
     return (
         f"Calibration check: raw {p:.2f}. My raw estimates run too extreme, so I shrink it: {shrunk:.2f}.\n"
         f"<answer>{shrunk:.2f}</answer>"
@@ -128,6 +128,17 @@ def episode_row(
     }
 
 
+def retarget_row(row: dict[str, Any], slope: float, intercept: float) -> dict[str, Any] | None:
+    """A pair that moves a model already writing ``row``'s rewarded line (the old map) to the map ``slope``,
+    ``intercept``: the old calibrated final turn (reward 0) against the same reasoning with the new mapped answer
+    (reward 1). None when both maps print the same two-decimal answer."""
+    old = row["completions"][int(max(range(len(row["rewards"])), key=row["rewards"].__getitem__))][-1]
+    new_text = calibration_text(row["raw"], slope, intercept)
+    if new_text == old["content"]:
+        return None
+    return {**row, "completions": [[old], [{**old, "content": new_text}]], "rewards": [0.0, 1.0]}
+
+
 def fit_slope(raws: list[float], labels: list[int]) -> float:
     """Maximum-likelihood slope of ``logit P(y) = a * logit(clip(p))`` with no intercept, on a 0.01 grid."""
 
@@ -191,20 +202,32 @@ def build(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sampled", type=Path, nargs="+", required=True)
-    parser.add_argument("--train", type=Path, required=True)
+    parser.add_argument("--retarget", type=Path, help="rewrite these built pairs to --slope/--intercept and exit")
+    parser.add_argument("--slope", type=float, default=SLOPE)
+    parser.add_argument("--intercept", type=float, default=INTERCEPT)
+    parser.add_argument("--sampled", type=Path, nargs="+")
+    parser.add_argument("--train", type=Path)
     parser.add_argument("--exclude", type=Path, nargs="*", default=[], help="eval splits no row may come from")
     parser.add_argument("--model", default=generate.MODEL_ID, help="tokenizer for the prompt budget")
     parser.add_argument("--revision", default=generate.MODEL_REVISION)
     parser.add_argument("--budget", type=int, default=PROMPT_TOKEN_BUDGET)
     parser.add_argument("--probe-questions", type=int, default=PROBE_QUESTIONS)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--probe-out", type=Path, required=True)
-    return parser.parse_args(argv)
+    parser.add_argument("--probe-out", type=Path)
+    args = parser.parse_args(argv)
+    if args.retarget is None and not (args.sampled and args.train and args.probe_out):
+        parser.error("building pairs needs --sampled, --train and --probe-out")
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if args.retarget is not None:
+        built = generate.read_jsonl(args.retarget)
+        rows = [row for row in (retarget_row(r, args.slope, args.intercept) for r in built) if row is not None]
+        generate.write_jsonl(args.out, rows)
+        sys.stdout.write(json.dumps({"pairs": len(built), "rows": len(rows)}) + "\n")
+        return
     tokenizer = generate.load_tokenizer(args.model, args.revision, generate.CHAT_TEMPLATE)
 
     def count(text: str) -> int:

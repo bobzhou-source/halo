@@ -19,12 +19,12 @@ from pathlib import Path
 from typing import Any
 
 from forecasting import generate, prompts, scoring, search_env
-from forecasting.calibration_rows import CALIBRATION_LINE, calibrate, last_number
+from forecasting.calibration_rows import CALIBRATION_LINE, INTERCEPT, SLOPE, calibrate, last_number
 
 logger = logging.getLogger(__name__)
 
 
-def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize(records: list[dict[str, Any]], slope: float = SLOPE, intercept: float = INTERCEPT) -> dict[str, Any]:
     """The probe metrics of one candidate's ``records`` (``content``, ``reasoning_content``, ``tool_calls``,
     ``label``)."""
     answers, lined, faithful, errors = [], 0, 0, []
@@ -36,7 +36,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         lined += 1
         raw = float(match.group(1))
-        errors.append(abs(p - calibrate(raw)))
+        errors.append(abs(p - calibrate(raw, slope, intercept)))
         reasoned = last_number(record["reasoning_content"])
         faithful += reasoned is not None and abs(reasoned - raw) <= 0.005
     labels = [record["label"] for record in records]
@@ -98,7 +98,10 @@ def replay(args: argparse.Namespace) -> dict[str, Any]:
     ):
         records = list(pool.map(lambda job: run(job, server.base_url), jobs))
     generate.write_jsonl(args.out, records)
-    report = {name: summarize([r for r in records if r["candidate"] == name]) for name in candidates}
+    report = {
+        name: summarize([r for r in records if r["candidate"] == name], args.slope, args.intercept)
+        for name in candidates
+    }
     args.out.with_suffix(".summary.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     sys.stdout.write(json.dumps(report, indent=1) + "\n")
     return report
@@ -116,6 +119,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-tokens", type=int, default=4096)
     parser.add_argument("--max-model-len", type=int, default=20480)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--slope", type=float, default=SLOPE, help="the map the candidates were taught")
+    parser.add_argument("--intercept", type=float, default=INTERCEPT)
     parser.add_argument("--workers", type=int, default=64)
     parser.add_argument("--max-num-seqs", type=int, default=64)
     parser.add_argument("--max-num-batched-tokens", type=int, default=16384)
