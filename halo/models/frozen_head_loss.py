@@ -2,6 +2,8 @@
 
 import torch
 import torch.nn.functional as F
+import triton
+import triton.language as tl
 from torch import nn
 from torch.autograd.function import once_differentiable
 
@@ -9,10 +11,118 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX, logit_chunk_rows
 from halo.models.head_transform import HeadTransform
 
 
+@triton.jit(do_not_specialize=["rows"])
+def _score_rows(
+    Logits,
+    Targets,
+    TargetLogits,
+    Scores,
+    Correct,
+    DLogits,
+    LossSeed,
+    rows,
+    VOCAB: tl.constexpr,
+    BLOCK: tl.constexpr,
+    NEEDS_GRAD: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    logits = Logits + row * VOCAB
+    target = tl.load(Targets + row)
+    target_logit = tl.load(TargetLogits + row).to(tl.float32)
+
+    # Keep the entropy moment centered at the running maximum, even for nearly one-hot rows.
+    maximum = target_logit
+    mass = 0.0
+    moment = 0.0
+    beaten = tl.full((BLOCK,), False, tl.int1)
+    lane = tl.arange(0, BLOCK)
+    for start in range(0, VOCAB, BLOCK):
+        column = start + lane
+        valid = column < VOCAB
+        z = tl.load(logits + column, valid, other=float("-inf")).to(tl.float32)
+        # PyTorch argmax selects the first maximum (or the first NaN).
+        ahead = (z > target_logit) | ((z == target_logit) & (column < target))
+        ahead = tl.where(target_logit != target_logit, (z != z) & (column < target), ahead | (z != z))
+        beaten |= valid & ahead
+
+        new_max = tl.maximum(maximum, tl.max(z))
+        shift = maximum - new_max
+        rescale = tl.exp(shift)
+        prev_mass = mass * rescale
+        delta = z - new_max
+        weights = tl.exp(delta)
+        mass = prev_mass + tl.sum(weights)
+        moment = moment * rescale + prev_mass * shift + tl.sum(tl.where(valid, weights * delta, 0.0))
+        maximum = new_max
+
+    log_mass = tl.log(mass)
+    tl.store(Scores + row, log_mass - (target_logit - maximum))
+    tl.store(Scores + rows + row, log_mass - moment / mass)
+    tl.store(Correct + row, tl.sum(beaten.to(tl.int32)) == 0)
+
+    if NEEDS_GRAD:
+        seed = tl.load(LossSeed).to(tl.float32)
+        for start in range(0, VOCAB, BLOCK):
+            column = start + lane
+            valid = column < VOCAB
+            z = tl.load(logits + column, valid, other=0).to(tl.float32)
+            p = tl.exp((z - maximum) - log_mass)
+            grad = tl.fma(seed, p, tl.where(column == target, -seed, 0.0))
+            tl.store(DLogits + row * VOCAB + column, grad, valid)
+
+
+@torch.no_grad()
+def _score_cuda(logits, targets, denominator, needs_grad):
+    # Gather preserves PyTorch's bounds check without loading or copying the vocabulary plane.
+    target_logits = logits.gather(1, targets[:, None])
+    rows, vocab = logits.shape
+    scores = logits.new_empty((2, rows), dtype=torch.float32)
+    correct = logits.new_empty(rows, dtype=torch.bool)
+    grad = torch.empty_like(logits) if needs_grad else None
+    seed = logits.new_ones((), dtype=torch.float32) / denominator if needs_grad else None
+    block = min(4096, triton.next_power_of_2(vocab))
+    _score_rows[(rows,)](logits, targets, target_logits, scores, correct, grad, seed, rows, vocab, block, needs_grad)
+    loss_sum, entropy = scores.sum(dim=1).unbind()
+    return loss_sum, correct.sum(), entropy, grad
+
+
+def warm_frozen_head_loss(weight: torch.Tensor) -> None:
+    """Compile both CUDA score variants for this head's vocabulary, without projecting through its weights."""
+    if not weight.is_cuda or not weight.shape[0]:
+        return
+    with torch.cuda.device(weight.device):
+        logits = weight.new_zeros((1, weight.shape[0]))
+        targets = logits.new_zeros((1,), dtype=torch.long)
+        for needs_grad in (False, True):
+            _score_cuda(logits, targets, 1, needs_grad)
+
+
 def _score_chunk(hidden, head, transform, targets, denominator, needs_grad):
     with torch.set_grad_enabled(needs_grad):
         hidden.requires_grad_(needs_grad)
-        logits = transform.project(head, hidden).float()
+        # Keep all projection and softcap casts, including those in their backward, in the model's dtype.
+        logits = transform.project(head, hidden)
+    if (
+        type(logits) is torch.Tensor
+        and logits.is_cuda
+        and logits.dtype == torch.bfloat16
+        and logits.is_contiguous()
+        and logits.shape[-1] > 0
+        and type(targets) is torch.Tensor
+        and targets.dtype == torch.long
+        and (
+            not isinstance(denominator, torch.Tensor) or (type(denominator) is torch.Tensor and denominator.ndim == 0)
+        )
+    ):
+        loss_sum, correct, entropy, d_logits = _score_cuda(logits, targets, denominator, needs_grad)
+        grad = None
+        if d_logits is not None:
+            with torch.autocast(hidden.device.type, enabled=False):
+                (grad,) = torch.autograd.grad(logits, hidden, grad_outputs=d_logits)
+        return loss_sum, correct, entropy, grad
+
+    with torch.set_grad_enabled(needs_grad):
+        logits = logits.float()
         correct = (logits.argmax(dim=-1) == targets).sum()
         log_probs = F.log_softmax(logits, dim=-1)
         del logits

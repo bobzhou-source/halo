@@ -13,7 +13,7 @@ from transformers.models.muse_glimmer.modeling_muse_glimmer import (
 
 from halo.kernels.logprobs import shift_labels_left
 from halo.models.families.muse_glimmer import uses_muse_glimmer_kernels
-from halo.models.frozen_head_loss import frozen_head_loss
+from halo.models.frozen_head_loss import frozen_head_loss, warm_frozen_head_loss
 from halo.models.head_transform import resolve_head_transform
 from halo.models.introspection.unwrapping import base_transformers_model
 from halo.runtime.ranks import launcher_global_world_size
@@ -78,6 +78,7 @@ def install_frozen_head_loss(
         return False
 
     transform = resolve_head_transform(model)
+    warm_frozen_head_loss(head.weight)
     stock_forward = model.forward
 
     @wraps(stock_forward)

@@ -340,16 +340,15 @@ class GradientCheckpointingPlanCallback(TrainerCallback):
             and uses_fused_lora_linear()
         ):
             tokens = inputs["max_length"] * inputs["per_device_train_batch_size"]
-            # Unlike a whole layer's saved set, these two dense tensors have known sizes. With no extrapolated
-            # layers, reserve half the usual cushion for variation and keep the measured fragmentation penalty.
-            if every_n == 1:
-                budget = plan_budget_bytes(
-                    world, self.total_device_bytes, self.context.ep_group_size, exact_cache=True
-                )
+            # Keep more of the margin when the peak includes extrapolated whole layers.
+            cache_limit = plan_budget_bytes(
+                world, self.total_device_bytes, self.context.ep_group_size, exact_cache=True
+            )
+            budget = cache_limit if every_n == 1 else (budget + cache_limit) // 2
             self._cached_projections, used = plan_projection_replay(plan_layers(model), tokens, budget - predicted)
             predicted += used
             logger.info(
-                "Checkpoint replay retains %d LoRA projections (%.2f GiB).",
+                "Checkpoint replay retains %d projections (%.2f GiB).",
                 len(self._cached_projections),
                 used / 2**30,
             )

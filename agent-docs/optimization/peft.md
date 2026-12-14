@@ -362,7 +362,10 @@ replaces that forward at load with one autograd node behind `HALO_LORA_FUSED_LIN
 
 - folds the scaling into the up-projection GEMM, which adds into the base output in place
 - scales the rank-wide gradients instead of the output gradient
-- applies the mask while it adds the adapter's input gradient
+- adds the adapter's input gradient in the matrix product when dropout is off. With dropout on, single-GPU
+  Muse Glimmer SFT can apply the mask in the same kernel as the product and addition. The bf16 kernel runs
+  on Hopper or newer at ranks 16, 32 and 64 for aligned tiles of 64 tokens by 128 input features. It uses
+  the forward mask and rounds the product to bf16 before applying the dropout scale.
 
 The backward needs the dropout output, its mask and the rank-wide activation, as in PEFT.
 It draws the dropout mask through `native_dropout`, as `nn.Dropout` does on CUDA, so a
@@ -380,7 +383,8 @@ PEFT's forward.
 For single-GPU Muse Glimmer, the [checkpointing plan](../training-methods/callbacks.md#gradientcheckpointingplancallback)
 can keep a projection's output and rank-wide activation until that layer's backward. Replay draws dropout again
 to reconstruct the input for the adapter gradient and keep the following masks in sequence. It skips all three
-matrix products. The plan spends the spare bytes on the widest inputs first because they save the most work per
+matrix products. A frozen attention gate needs only its output to skip its projection on replay.
+The plan spends the spare bytes on the widest inputs first because they save the most work per
 output element. The cache belongs to one checkpoint invocation, so two micro-batches never share activations.
 
 ## Reference model handling

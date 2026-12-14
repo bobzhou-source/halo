@@ -155,7 +155,7 @@ def plan_budget_bytes(
     since the device holds what the allocator reserves, fragmentation included."""
     fraction = EP_BUDGET_FRACTION if ep_group_size > 1 else DENSE_BUDGET_FRACTION
     if exact_cache and ep_group_size == 1:
-        fraction = (1 + fraction) / 2
+        fraction = 1 - (1 - fraction) / 4
     device_share = int(total_device_bytes * fraction) - step.non_torch_bytes
     return device_share * step.peak // max(step.reserved_peak, step.peak)
 

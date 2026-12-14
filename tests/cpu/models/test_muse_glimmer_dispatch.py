@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""When Muse Glimmer's norm and MLP leave upstream's forwards: the knob, the inputs that fall back, and the install. The
+"""When Muse Glimmer's decoder leaves upstream's forwards: the knob, the inputs that fall back, and the install. The
 kernels themselves run in ``tests/gpu/kernels/test_muse_glimmer_kernels.py``."""
 
 import pytest
@@ -24,10 +24,11 @@ def _installed():
     apply_muse_glimmer_patches()
 
 
-def test_the_install_is_idempotent_and_replaces_both_forwards():
+def test_the_install_is_idempotent():
     apply_muse_glimmer_patches()
     assert modeling_muse_glimmer.MuseGlimmerTextCenteredRMSNorm.forward is muse_glimmer._centered_norm_forward
     assert modeling_muse_glimmer.MuseGlimmerTextMLP.forward is muse_glimmer._mlp_forward
+    assert modeling_muse_glimmer.MuseGlimmerTextAttention.forward is muse_glimmer._attention_forward
 
 
 def test_the_knob_is_on_by_default_and_read_per_call(monkeypatch):
@@ -79,6 +80,20 @@ def test_an_activation_the_combine_cannot_compute_runs_upstreams_mlp(monkeypatch
     mlp.act_fn = torch.nn.ReLU()
     assert torch.equal(mlp(x), UPSTREAM_MLP_FORWARD(mlp, x))
     assert mlp.__dict__[muse_glimmer._GLU_COMBINE_ATTR] is None
+
+
+def test_attention_cpu_preserves_masked_eager_output_and_weights():
+    cfg = MuseGlimmerTextConfig(**TINY_MUSE_GLIMMER_TEXT_CONFIG, attn_implementation="eager")
+    attention = modeling_muse_glimmer.MuseGlimmerTextAttention(cfg, 0)
+    x = torch.randn(2, 5, cfg.hidden_size)
+    rot = modeling_muse_glimmer.MuseGlimmerTextRotaryEmbedding(cfg)
+    tables = rot(x, torch.arange(5)[None])
+    mask = torch.zeros((2, 1, 5, 5))
+    mask[..., -1] = float("-inf")
+    actual = attention(x, tables, mask)
+    expected = muse_glimmer.UPSTREAM_ATTENTION_FORWARD(attention, x, tables, mask)
+    torch.testing.assert_close(actual, expected, atol=0.0, rtol=0.0)
+    assert torch.count_nonzero(actual[1][..., -1]) == 0
 
 
 if __name__ == "__main__":

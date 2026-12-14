@@ -370,6 +370,9 @@ def test_resolve_policy_takes_the_least_recompute_that_fits_a_reserved_and_non_t
     assert plan_budget_bytes(_memory(non_torch_bytes=100), 1000, ep_group_size=1) == 750
     # 25% fragmentation at the measured step: the device holds reserved bytes, so the allocated budget shrinks.
     assert plan_budget_bytes(_memory(reserved_peak=125), 1000, ep_group_size=1) == 680
+    cache = plan_budget_bytes(_memory(reserved_peak=125, non_torch_bytes=100), 1000, 1, exact_cache=True)
+    assert 600 < cache < (1000 - 100) * 100 // 125
+    assert plan_budget_bytes(step, 1000, 8, exact_cache=True) == plan_budget_bytes(step, 1000, 8)
 
 
 _CLEAN = PlanContext(

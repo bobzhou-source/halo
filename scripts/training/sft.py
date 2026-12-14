@@ -78,6 +78,7 @@ from halo.models.attention.tree import (
     resolve_tree_full_form,
     resolve_tree_plan_options,
 )
+from halo.models.lora_linear import warm_lora_input_gradients
 from halo.runtime.collectives import barrier
 from halo.runtime.consensus import agree_probe_across_ranks
 from halo.runtime.ranks import is_global_main_process
@@ -571,6 +572,7 @@ def main():
         if install_frozen_head_loss(
             trainer.model, record_entropy=lambda total, count: metrics.fraction("entropy", total, count)
         ):
+            warm_lora_input_gradients(trainer.model)
             logger.info("Using chunked frozen-head loss for Muse Glimmer SFT.")
     run_trainer(trainer, context, method_name="SFT", extra_start_log=[f"modality: {'vlm' if is_vlm else 'text'}"])
 

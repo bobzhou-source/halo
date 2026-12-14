@@ -9,7 +9,7 @@ from peft.tuners.lora.layer import Linear as LoraLinear
 from torch import nn
 from torch.utils.checkpoint import checkpoint
 
-from halo.models.lora_linear import patch_peft_lora_linear, plan_projection_replay
+from halo.models.lora_linear import frozen_gate_projection, patch_peft_lora_linear, plan_projection_replay
 
 IN, OUT, RANK, ALPHA = 24, 40, 4, 8
 P = 0.25
@@ -117,6 +117,39 @@ def test_projection_replay_keeps_the_widest_input_and_replays_dropout(monkeypatc
 
     monkeypatch.setattr(F, "linear", record)
     torch.testing.assert_close(run(), reference, rtol=0, atol=0)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("reentrant", [True, False])
+def test_frozen_gate_replay_does_not_share_outputs_between_microbatches(reentrant, monkeypatch):
+    layer = nn.Module()
+    layer.gradient_checkpointing = True
+    layer._gradient_checkpointing_func = checkpoint
+    layer.self_attn = nn.Module()
+    gate = layer.self_attn.gate_proj = nn.Linear(IN, OUT, bias=False).requires_grad_(False)
+    x = torch.randn(5, IN, requires_grad=True)
+    expected = sum(gate(x * m).square().sum() for m in (1, 2))
+    (grad,) = torch.autograd.grad(expected, x)
+    size = len(x) * OUT * x.element_size()
+    assert plan_projection_replay([layer], len(x), size - 1) == ([], 0)
+    assert plan_projection_replay([layer], len(x), size) == ([gate], size)
+    linear = F.linear
+    calls = []
+
+    def record(t, weight):
+        calls.append(weight)
+        return linear(t, weight)
+
+    monkeypatch.setattr(F, "linear", record)
+    loss = sum(
+        layer._gradient_checkpointing_func(
+            lambda t: frozen_gate_projection(gate, t).square().sum(), x * m, use_reentrant=reentrant
+        )
+        for m in (1, 2)
+    )
+    loss.backward()
+    torch.testing.assert_close(loss, expected)
+    torch.testing.assert_close(x.grad, grad)
     assert len(calls) == 2
 
 
