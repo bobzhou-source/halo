@@ -21,7 +21,6 @@ model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
 use_liger_kernel: false
 
 # --- Dataset ---
-dataset: bobzhou0/muse-glimmer-forecasting-search-train:r6_main@main
 
 # --- Offline GRPO ---
 loss_type: dr_grpo
@@ -51,7 +50,6 @@ max_prompt_length: 2048
 max_completion_length: 30720
 
 # --- Output ---
-output_dir: checkpoints/offline-grpo-muse-glimmer-30b-forecasting-r6-main
 save_steps: 0.0834
 
 # --- Logging ---
