@@ -1,4 +1,4 @@
-. /home/qzhou29/halo-cc-news/r4-training/r6/env.sh
+. /work/forecasting/r6/env.sh
 . $R/r6/evals.sh
 # Pre-registered: the lowest dev300 Brier of the four main candidates; the permuted arm trains to the same step.
 python3 - "$E" > $E/best.tmp <<"PY"

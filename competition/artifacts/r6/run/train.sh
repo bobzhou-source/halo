@@ -17,7 +17,7 @@ train() {
   grep -E "^(dataset|output_dir):" $R/r6/$arm.yaml
   step train $arm "${extra[@]}"
   apptainer exec --nv --cleanenv --bind "$R:/r4,$R/tmp:/tmpd,$R/r6/code:/workspace" --pwd /workspace \
-    --env "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:?SLURM did not bind a GPU}" \
+    --env "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:?scheduler did not bind a GPU}" \
     --env PYTHONPATH=/workspace,HF_HOME=/r4/hf,HF_DATASETS_CACHE=/r4/hf/datasets,TMPDIR=/r4/tmp,HALO_DATA_ROOT=/r4,HF_HUB_OFFLINE=1 \
     --env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     $R/halo-hopper-1.3.1.sif python scripts/training/grpo/offline.py /r4/r6/$arm.yaml "${extra[@]}" &

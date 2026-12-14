@@ -98,8 +98,8 @@ Training rows, questions, eval splits and the archive build code are in `bobzhou
 - Firecrawl: dated web evidence for the first-round training and eval questions, kept only when published before
   each forecast date.
 - OpenRouter: `anthropic/claude-haiku-5.5` as an outcome-blind judge for first-round reward ties.
-- Lovable: the writeup (link to follow).
-- The final two-stage training and evals ran on a university GPU cluster (H200 and RTX 6000 PRO).
+- Lovable: hosts the interactive writeup.
+- The final two-stage training and evals ran on H200 and RTX PRO 6000 GPUs.
 
 ## Limits
 

@@ -45,7 +45,7 @@
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
   "adapter": "",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "data": "/work/forecasting/dev_2026.jsonl",
   "split": "dev_2026",
   "seeds": [
    0
@@ -103,9 +103,9 @@
   "search": true,
   "model": "meta-models/Muse-Glimmer-30B",
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
-  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-126/ema-adapter",
+  "adapter": "/work/forecasting/r6/checkpoints/main/checkpoint-126/ema-adapter",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "data": "/work/forecasting/dev_2026.jsonl",
   "split": "dev_2026",
   "seeds": [
    0
@@ -115,7 +115,7 @@
   "top_p": 1.0,
   "max_tokens": 4096,
   "seconds": 2155.6,
-  "hardware": "RTX 6000 PRO TP2 (n16)",
+  "hardware": "RTX 6000 PRO TP2",
   "brier_by_seed": {
    "0": 0.2797497566666669
   }
@@ -164,9 +164,9 @@
   "search": true,
   "model": "meta-models/Muse-Glimmer-30B",
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
-  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-126",
+  "adapter": "/work/forecasting/r6/checkpoints/main/checkpoint-126",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "data": "/work/forecasting/dev_2026.jsonl",
   "split": "dev_2026",
   "seeds": [
    0
@@ -225,9 +225,9 @@
   "search": true,
   "model": "meta-models/Muse-Glimmer-30B",
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
-  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-63/ema-adapter",
+  "adapter": "/work/forecasting/r6/checkpoints/main/checkpoint-63/ema-adapter",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "data": "/work/forecasting/dev_2026.jsonl",
   "split": "dev_2026",
   "seeds": [
    0
@@ -286,9 +286,9 @@
   "search": true,
   "model": "meta-models/Muse-Glimmer-30B",
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
-  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-63",
+  "adapter": "/work/forecasting/r6/checkpoints/main/checkpoint-63",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "data": "/work/forecasting/dev_2026.jsonl",
   "split": "dev_2026",
   "seeds": [
    0
@@ -349,7 +349,7 @@
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
   "adapter": "",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/fresh.jsonl",
+  "data": "/work/forecasting/fresh.jsonl",
   "split": "fresh",
   "seeds": [
    0,
@@ -361,7 +361,7 @@
   "top_p": 1.0,
   "max_tokens": 4096,
   "seconds": 3095.914,
-  "hardware": "RTX 6000 PRO TP2 (n16)",
+  "hardware": "RTX 6000 PRO TP2",
   "brier_by_seed": {
    "0": 0.22032289000050007,
    "1": 0.22764639505050002,
@@ -412,9 +412,9 @@
   "search": true,
   "model": "meta-models/Muse-Glimmer-30B",
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
-  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-126/ema-adapter",
+  "adapter": "/work/forecasting/r6/checkpoints/main/checkpoint-126/ema-adapter",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/fresh.jsonl",
+  "data": "/work/forecasting/fresh.jsonl",
   "split": "fresh",
   "seeds": [
    0,
@@ -477,9 +477,9 @@
   "search": true,
   "model": "meta-models/Muse-Glimmer-30B",
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
-  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/permuted/checkpoint-126/ema-adapter",
+  "adapter": "/work/forecasting/r6/checkpoints/permuted/checkpoint-126/ema-adapter",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/fresh.jsonl",
+  "data": "/work/forecasting/fresh.jsonl",
   "split": "fresh",
   "seeds": [
    0,
@@ -656,7 +656,7 @@
    }
   },
   "model": "meta-models/Muse-Glimmer-30B",
-  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/main/checkpoint-126/ema-adapter",
+  "adapter": "/work/forecasting/r6/checkpoints/main/checkpoint-126/ema-adapter",
   "seed": 0,
   "reasoning_effort": "high",
   "seconds": 307.558,
@@ -760,7 +760,7 @@
    }
   },
   "model": "meta-models/Muse-Glimmer-30B",
-  "adapter": "/home/qzhou29/halo-cc-news/r4-training/r6/checkpoints/permuted/checkpoint-126/ema-adapter",
+  "adapter": "/work/forecasting/r6/checkpoints/permuted/checkpoint-126/ema-adapter",
   "seed": 0,
   "reasoning_effort": "high",
   "seconds": 261.917,
@@ -811,7 +811,7 @@
   "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
   "adapter": "",
   "backend": "vllm",
-  "data": "/home/qzhou29/halo-cc-news/r4-training/dev_2026.jsonl",
+  "data": "/work/forecasting/dev_2026.jsonl",
   "split": "dev_2026",
   "seeds": [
    0

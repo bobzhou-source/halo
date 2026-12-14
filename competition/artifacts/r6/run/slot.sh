@@ -1,12 +1,7 @@
 #!/bin/bash
 # Runs r6/stages-$SLOT/*.sh in name order, each once, until r6/stop-$SLOT exists or the job's time runs out.
-#SBATCH --partition=gpu
-#SBATCH -w n15
-#SBATCH --gres=gpu:H200:1
-#SBATCH --cpus-per-task=14
-#SBATCH --mem=120G
-#SBATCH --time=06:00:00
-R=/home/qzhou29/halo-cc-news/r4-training
+# Resources per slot: 1x H200, 14 CPUs, 120 GB RAM, 6 h.
+R=/work/forecasting
 SLOT=${SLOT:?}
 export PORT=$((8600 + $(printf %d "'$SLOT") % 50))
 mkdir -p $R/r6/stages-$SLOT
