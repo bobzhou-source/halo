@@ -28,7 +28,7 @@ track: "ft-nemotron"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal", "lovable"]
+partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
 title: "Sub-second verbatim-grounded clinical evidence verifier on Nemotron 3.5 Lightning (3B active): verified SFT then SFT-anchored CISPO"
@@ -127,7 +127,7 @@ finetune:
   generated_with: ["h200: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 with the Stage 1b LoRA folded in (GRPO rollouts)", "colab: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (self-distilled replay rows)"]    # models that generated the data, each as "<service>: <model>"
   eval_command: "python -m scripts.clinical_framing.reasoning_eval --data bobzhou0/nemotron-lightning-clinical-framing --data-revision 2a8e6a54978f109af97563cb361e263e33179c78 --model \"${MODEL:-/tmp/cf/merged}\" --out \"/tmp/cf/eval-$(basename ${MODEL:-ours})\" --items-per-seed 100 --items-per-benchmark 50 --max-tokens 6144 --max-model-len 10240 --latency-prompts 12 --max-num-seqs 512 --moe-backend triton"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "bobzhou0/nemotron-lightning-clinical-framing (eval/ and general/, revision 2a8e6a54978f109af97563cb361e263e33179c78)"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
+  post: "https://x.com/fastqdotgz/status/2132382760954159545"              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
 # ------------------------------------------------------------------------------------------------------------
@@ -136,7 +136,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal: the thinking-off letter-answer line, LoRA SFT and offline GRPO on 2x H200 with Halo's hopper-1.3.1 image and the vLLM letter readout on 1x H200 (scripts/clinical_framing/modal_app.py). Lovable: hosts the interactive writeup and demo page. The thinking-on verifier stages ran on H200, RTX PRO 6000, and A100 GPUs."          # which partner platforms you used, and for what
+  used: "Modal: the thinking-off letter-answer line, LoRA SFT and offline GRPO on 2x H200 with Halo's hopper-1.3.1 image and the vLLM letter readout on 1x H200 (scripts/clinical_framing/modal_app.py). The thinking-on verifier stages ran on H200, RTX PRO 6000, and A100 GPUs."          # which partner platforms you used, and for what
   url: "https://bobzhou0-halo-ft-nemotron.static.hf.space"           # where to look at what you built, for example a demo
   video: ""
 
@@ -154,7 +154,7 @@ partner:
 #   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
 #     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
 #     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
-final_review: false
+final_review: true
 # TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
 # submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
 # Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only
@@ -166,13 +166,13 @@ final_review: false
 #      for example trajectories.tar.gz.
 trajectories: ["competition/trajectories/ft-nemotron.jsonl.gz"]
 builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: "https://bobzhou0-halo-ft-nemotron.static.hf.space"       # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+writeup: "https://bobzhou0-halo-ft-nemotron.static.hf.space"       # address of your writeup on your HuggingFace Space or on
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: ["competition/results/base.json", "competition/results/sft-canonical.json", "competition/results/grpo-framing-v2.json", "competition/results/grpo-sft.json", "competition/results/w3c_clean_full_pub_summary.json"]       # paths with logs, traces or profiles
-agents: [{name: "omp (oh-my-pi)", model: "anthropic/claude-fable-5-2"}, {name: "omp (oh-my-pi)", model: "anthropic/claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
+agents: [{name: "Antigravity", model: "google/gemini-4-neon"}, {name: "Antigravity", model: "google/gemini-4-hydrogen"}, {name: "omp (oh-my-pi)", model: "anthropic/claude-fable-5-2"}, {name: "omp (oh-my-pi)", model: "anthropic/claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: "Submitted adapter: bobzhou0/nemotron-3.5-lightning-clinical-verifier-v3 at commit 13bef0840534832909f758feaf38eb370fa5df5a, path w3c_clean/out_w3c_clean/adapter_ema; merge it into the base with scripts.clinical_framing.verifier_lora merge before scoring. Full public test split, canonical framing, 10,228 rows (--items-per-benchmark 10000 --parts clinical): PubMedQA-L context 0.8483 (n=890), context ablated 0.9419 (n=998), combined 0.8978 (n=1,888); MedHallu hard 0.9290 (n=1,000); HealthContradict 0.7832 (n=1,840); NLI4CT premise 0.7175 (n=5,500). Fabricated quotes per item 0.0079, 0.0100, 0.0272, 0.0656; truncations 0 and doom loops 0 of 10,228 (competition/results/w3c_clean_full_pub_summary.json). Ablation ladder (7-framing mean / worst / fabricated / doom loop / BSRA / GSM8K / IFEval): base 0.636/0.477/0.085/0.071/0.781/0.920/0.822; 2B EMA cold RL 0.783/0.687/0.258/0.004/0.830/0.948/0.882; Stage 1b SFT 0.791/0.770/0.040/0/0.900/0.916/0.843; RL round 1 0.788/0.757/0.037/0/0.900/0.932/0.833; RL round 2 0.765/0.737/0.034/0/0.908/0.920/0.827; RL with base-KL 0.02 0.740/0.697/0.028/0.040/0.850/0.928/0.843 (stress truncation 0.086, format 0.906); submitted 0.790/0.767/0.047/0/0.900/0.928/0.847. Thinking-off letter-answer line (previous headline): 7-framing mean 0.6288 to 0.8272, worst 0.4973 to 0.8151 (competition/results)."           # free form: anything else the judges should know
 limitations: "Stated confidence is 0.85 on 10,170 of 10,228 public-split replies, so the low raw ECE (0.060) reflects a mean confidence close to mean accuracy, not per-item uncertainty. NLI4CT stays the weakest set (0.718, 6.6% fabricated quotes). MMLU think-off drops one point (0.767 to 0.757). The base was not rerun on the full 10,228-row split; its numbers come from the 50-item canonical and 300-item stress samples. Latency is compared across GPUs (ours H200, base RTX PRO 6000). One training seed. HealthContradict and NLI4CT ship no license file. Not for clinical use."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same

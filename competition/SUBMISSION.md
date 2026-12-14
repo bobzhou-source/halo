@@ -96,7 +96,6 @@ Training: `scripts/clinical_framing/rl_pool.py` builds the pool, then `verifier_
 
 - Modal: the thinking-off letter-answer line, LoRA SFT and offline GRPO on 2x H200 with Halo's hopper-1.3.1
   image, and the vLLM letter readout on 1x H200 (`scripts/clinical_framing/modal_app.py`).
-- Lovable: hosts the interactive writeup and demo page.
 - The thinking-on verifier stages ran on H200, RTX PRO 6000, and A100 GPUs.
 
 ## What it builds on
