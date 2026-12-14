@@ -15,24 +15,24 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-At 8k tokens, keeping half the decoder layers' activations would exceed the memory budget. The output and rank activation of every LoRA projection fit. The checkpoint planner saves projections with the widest inputs first. Backward replays dropout in order for the adapter gradients but skips the cached matrix products.
+At 8k tokens, half the decoder layers' activations would exceed the memory budget. All the LoRA projections and frozen attention gates fit. The planner caches projections with the widest inputs first. Backward repeats the dropout draws in order but skips the cached matrix products. The LoRA kernel applies the mask as it adds the adapter input gradient.
 
-The frozen head scores supervised positions in chunks. Each chunk applies Glimmer's logit multiplier and cap, computes the loss and token metrics, and leaves only the hidden gradient for backward. This frees memory for the projection cache. The run also uses fused LoRA, sandwich and query/key norms, SwiGLU, checkpoint planning on fixed-length rows and the Hopper multi-tensor AdamWBF16 step.
+Glimmer now combines query/key normalization with rotary embedding and fuses the attention output gate. The frozen head scores supervised tokens in chunks. It computes the loss and token metrics without keeping full vocabulary tensors for backward, freeing memory for the cache.
 
 ## Result
 
-On one H200, `compare.py run` measured **2,208.7 to 3,558.8 tokens/s/GPU (+61.13%)** across the nine points both sides fit. All checks passed across three interleaved repeats per side, 25 steps each, seed 42.
+On one H200, `compare.py run` measured **2,209.3 to 3,867.4 tokens/s/GPU (+75.05%)** across the nine points both sides fit. All checks passed across three interleaved repeats per side, 25 steps each, seed 42.
 
 | Sequence | Batch 1, base → head | Largest batch, base → head |
 |---|---:|---:|
-| 1k | 1,824.9 → 3,690.4 | 16: 2,349.4 → 3,512.0 |
-| 2k | 2,088.4 → 3,945.3 | 8: 2,329.9 → 3,454.6 |
-| 4k | 2,240.8 → 3,950.9 | 5: 2,309.0 → 3,284.2 |
-| 8k | 2,270.4 → 3,684.8 | 2: 2,277.4 → 3,335.7 |
-| 16k | 2,241.5 → 3,250.6 | Same as batch 1 |
-| 32k | Base out of memory; head 2,873.7 | Same as batch 1 |
+| 1k | 1,845.3 → 3,956.3 | 16: 2,348.5 → 3,843.5 |
+| 2k | 2,095.7 → 4,236.1 | 8: 2,328.5 → 3,792.2 |
+| 4k | 2,222.3 → 4,256.1 | 5: 2,305.3 → 3,571.1 |
+| 8k | 2,265.1 → 4,051.2 | 2: 2,279.4 → 3,645.9 |
+| 16k | 2,242.0 → 3,529.5 | Same as batch 1 |
+| 32k | Base out of memory; head 3,079.7 | Same as batch 1 |
 
-`artifacts/opt-meta-sft/` holds the official result, per-launch recordings and separate profiles.
+`artifacts/opt-meta-sft/` holds the official result, per-launch recordings and profiles of the earlier cache implementation.
 
 ## How to reproduce
 
@@ -56,7 +56,7 @@ Colby ran the reported comparison, profiles and tests on one H200 NVL. Earlier e
 
 ## Limits
 
-The cache raises peak allocation. At 16k the step-1 gradient norm fell from 4.3 to 1.1 for reasons I have not isolated. The optimizer update records matched. The kit excludes 32k from the gain because the base did not fit.
+The cache raises peak allocation. Step-1 gradient norms differed at 16k (4.25 versus 1.05) and 2k batch 8 (3.67 versus 1.05), for reasons I have not isolated. The optimizer step records matched. The kit excludes 32k from the gain because the base did not fit.
 
 ## Acknowledgment
 
