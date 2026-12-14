@@ -31,10 +31,10 @@ track: "opt-meta"
 partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Triton norm and SwiGLU kernels plus a measured checkpointing plan speed up Muse Glimmer 30B LoRA SFT on one H200"
+title: "Reuse LoRA projections during checkpoint replay and chunk the frozen Muse Glimmer head"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Three changes that keep the data, the loss and the trained parameters the same. halo/models/families/muse_glimmer.py runs the four 1 + w sandwich norms of every Muse Glimmer decoder layer on Halo's grouped RMS norm Triton kernel and the SwiGLU on the fused GLU combine (on by default, HALO_MUSE_GLIMMER_KERNELS=0 turns it off). gradient_checkpointing_plan: auto, which measured and relaxed checkpointing only on packed rows, now also plans unpacked rows that are all max_length tokens, so it keeps more activations where memory allows; HALO_GRADIENT_CHECKPOINTING_PLAN sets the field's default because the row's config cannot change. AdamWBF16 takes its multi-tensor launch on Hopper as well as Blackwell. Gain 1.351x geometric mean over the 9 points both sides fit, 1.17x to 1.98x per point, every loss and digest check passing."
+description: "The decoder keeps the outputs of selected frozen-base LoRA projections across checkpoint replay. It replays dropout in order but skips the matrix products. A token-chunked head computes the same next-token loss and metrics without retaining full vocabulary planes. The remaining memory goes to projections with the widest inputs first. The run also uses fused LoRA, sandwich and query/key norms, SwiGLU, automatic checkpoint planning on fixed-length rows and the Hopper multi-tensor AdamWBF16 step. The official gain was 1.6113x across the nine comparable points."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -73,69 +73,69 @@ result:
   unit: tokens/s/GPU
   repeats: 3
   seed: 42
-  baseline: 2314.5
-  value: 3127.6
+  baseline: 2208.7
+  value: 3558.8
   conditions: 'reference row muse-glimmer-30b-sft-lora-1gpu (scripts/benchmarks/reference/rows.yaml), 25 steps, one discarded
-    warm-up launch per side, 3 interleaved repeats per side, base f46dfdbb0bd1217101ed308fd449485d0602d01e, gain 1.3513 (+35.13%):
+    warm-up launch per side, 3 interleaved repeats per side, base f46dfdbb0bd1217101ed308fd449485d0602d01e, gain 1.6113 (+61.13%):
     the geometric mean of the speedups of the 9 points both sides fit, a point within noise counted as 1.0 (none). Not measured:
-    seq 32k, batch 1 does not fit on the base and head; seq 32k, largest batch that fits (1) does not fit on the base and
-    head. Checks passed on every repeat: finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean. Peak allocated
-    GiB, base/head: seq 1k, batch 1 61.1/77.7; seq 1k, largest batch that fits (16) 111.8/111.8; seq 2k, batch 1 64.4/97.8;
-    seq 2k, largest batch that fits (8) 111.8/111.8; seq 4k, batch 1 71.2/104.5; seq 4k, largest batch that fits (5) 125.3/125.3;
-    seq 8k, batch 1 84.7/84.7; seq 8k, largest batch that fits (2) 111.8/111.8; seq 16k, batch 1 111.8/111.8; seq 16k, largest
-    batch that fits (1) 111.8/111.8; seq 32k, batch 1 -/-; seq 32k, largest batch that fits (1) -/-. Median seconds from launch
-    to the end of step 1, base/head: seq 1k, batch 1 54.7/54.6; seq 1k, largest batch that fits (16) 55.5/55.0; seq 2k, batch
-    1 52.9/49.3; seq 2k, largest batch that fits (8) 58.0/56.8; seq 4k, batch 1 52.3/49.3; seq 4k, largest batch that fits
-    (5) 57.3/55.0; seq 8k, batch 1 51.2/51.0; seq 8k, largest batch that fits (2) 56.0/53.4; seq 16k, batch 1 55.4/53.8; seq
-    16k, largest batch that fits (1) 55.4/53.8; seq 32k, batch 1 -/-; seq 32k, largest batch that fits (1) -/-. Median seconds
-    from launch to the start of the measured window, base/head: seq 1k, batch 1 57.4/57.0; seq 1k, largest batch that fits
-    (16) 80.7/76.3; seq 2k, batch 1 56.6/52.5; seq 2k, largest batch that fits (8) 83.4/78.2; seq 4k, batch 1 59.0/55.0; seq
-    4k, largest batch that fits (5) 89.2/82.3; seq 8k, batch 1 64.4/62.1; seq 8k, largest batch that fits (2) 81.9/75.4; seq
-    16k, batch 1 82.6/76.9; seq 16k, largest batch that fits (1) 82.6/76.9; seq 32k, batch 1 -/-; seq 32k, largest batch that
-    fits (1) -/-. Step-1 gradient norm, the base''s median and range and the head''s median, printed and not judged: seq 1k,
-    batch 1 2.3 (2.3 to 2.3)/2.3; seq 1k, largest batch that fits (16) 1.3 (1.3 to 1.3)/1.1; seq 2k, batch 1 1.9 (1.9 to 1.9)/1.9;
-    seq 2k, largest batch that fits (8) 3.7 (3.7 to 3.7)/1.0; seq 4k, batch 1 1.2 (1.2 to 1.2)/1.2; seq 4k, largest batch
-    that fits (5) 1.2 (1.2 to 1.2)/1.0; seq 8k, batch 1 1.8 (1.8 to 1.8)/1.4; seq 8k, largest batch that fits (2) 1.2 (1.2
-    to 1.2)/1.1; seq 16k, batch 1 4.2 (4.2 to 4.3)/1.1; seq 16k, largest batch that fits (1) 4.2 (4.2 to 4.3)/1.1; seq 32k,
-    batch 1 - (- to -)/-; seq 32k, largest batch that fits (1) - (- to -)/-. The update record, printed and not judged: the
-    fewest parameters an optimizer step ran over while they held a gradient, base/head, and whether every repeat''s optimizer
-    steps matched the first base repeat''s: seq 1k, batch 1 728/728, as the first base repeat; seq 1k, largest batch that
-    fits (16) 728/728, as the first base repeat; seq 2k, batch 1 728/728, as the first base repeat; seq 2k, largest batch
-    that fits (8) 728/728, as the first base repeat; seq 4k, batch 1 728/728, as the first base repeat; seq 4k, largest batch
-    that fits (5) 728/728, as the first base repeat; seq 8k, batch 1 728/728, as the first base repeat; seq 8k, largest batch
-    that fits (2) 728/728, as the first base repeat; seq 16k, batch 1 728/728, as the first base repeat; seq 16k, largest
-    batch that fits (1) 728/728, as the first base repeat.'
+    seq 32k, batch 1 does not fit on the base; seq 32k, largest batch that fits (1) does not fit on the base. Checks passed
+    on every repeat: finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean. Peak allocated GiB, base/head:
+    seq 1k, batch 1 61.1/76.4; seq 1k, largest batch that fits (16) 111.8/127.4; seq 2k, batch 1 64.4/93.3; seq 2k, largest
+    batch that fits (8) 111.8/127.4; seq 4k, batch 1 71.2/116.3; seq 4k, largest batch that fits (5) 125.3/127.2; seq 8k,
+    batch 1 84.7/111.5; seq 8k, largest batch that fits (2) 111.8/127.5; seq 16k, batch 1 111.8/127.2; seq 16k, largest batch
+    that fits (1) 111.8/127.2; seq 32k, batch 1 -/127.1; seq 32k, largest batch that fits (1) -/127.1. Median seconds from
+    launch to the end of step 1, base/head: seq 1k, batch 1 22.7/22.8; seq 1k, largest batch that fits (16) 29.0/27.8; seq
+    2k, batch 1 22.9/22.8; seq 2k, largest batch that fits (8) 28.9/27.5; seq 4k, batch 1 23.8/23.6; seq 4k, largest batch
+    that fits (5) 30.9/29.3; seq 8k, batch 1 25.5/24.9; seq 8k, largest batch that fits (2) 29.0/27.6; seq 16k, batch 1 29.3/27.8;
+    seq 16k, largest batch that fits (1) 29.3/27.8; seq 32k, batch 1 -/34.2; seq 32k, largest batch that fits (1) -/34.2.
+    Median seconds from launch to the start of the measured window, base/head: seq 1k, batch 1 24.8/24.1; seq 1k, largest
+    batch that fits (16) 56.5/47.2; seq 2k, batch 1 26.7/25.1; seq 2k, largest batch that fits (8) 56.9/47.4; seq 4k, batch
+    1 31.0/28.3; seq 4k, largest batch that fits (5) 65.9/54.9; seq 8k, batch 1 39.7/34.5; seq 8k, largest batch that fits
+    (2) 57.6/48.2; seq 16k, batch 1 58.3/48.9; seq 16k, largest batch that fits (1) 58.3/48.9; seq 32k, batch 1 -/80.7; seq
+    32k, largest batch that fits (1) -/80.7. Step-1 gradient norm, the base''s median and range and the head''s median, printed
+    and not judged: seq 1k, batch 1 2.3 (2.3 to 2.3)/2.3; seq 1k, largest batch that fits (16) 1.3 (1.2 to 1.3)/1.1; seq 2k,
+    batch 1 1.9 (1.9 to 1.9)/1.9; seq 2k, largest batch that fits (8) 3.7 (3.7 to 3.7)/1.0; seq 4k, batch 1 1.2 (1.2 to 1.2)/1.2;
+    seq 4k, largest batch that fits (5) 1.2 (1.2 to 1.2)/1.0; seq 8k, batch 1 1.7 (1.7 to 1.8)/1.4; seq 8k, largest batch
+    that fits (2) 1.2 (1.2 to 1.2)/1.1; seq 16k, batch 1 4.3 (4.2 to 4.3)/1.1; seq 16k, largest batch that fits (1) 4.3 (4.2
+    to 4.3)/1.1; seq 32k, batch 1 - (- to -)/1.1; seq 32k, largest batch that fits (1) - (- to -)/1.1. The update record,
+    printed and not judged: the fewest parameters an optimizer step ran over while they held a gradient, base/head, and whether
+    every repeat''s optimizer steps matched the first base repeat''s: seq 1k, batch 1 728/728, as the first base repeat; seq
+    1k, largest batch that fits (16) 728/728, as the first base repeat; seq 2k, batch 1 728/728, as the first base repeat;
+    seq 2k, largest batch that fits (8) 728/728, as the first base repeat; seq 4k, batch 1 728/728, as the first base repeat;
+    seq 4k, largest batch that fits (5) 728/728, as the first base repeat; seq 8k, batch 1 728/728, as the first base repeat;
+    seq 8k, largest batch that fits (2) 728/728, as the first base repeat; seq 16k, batch 1 728/728, as the first base repeat;
+    seq 16k, largest batch that fits (1) 728/728, as the first base repeat.'
   points:
   - label: seq 1k, batch 1
-    baseline: 1505.6
-    value: 2978.7
+    baseline: 1824.9
+    value: 3690.4
   - label: seq 1k, largest batch that fits (16)
-    baseline: 2591.9
-    value: 3085.3
+    baseline: 2349.4
+    value: 3512.0
   - label: seq 2k, batch 1
-    baseline: 2127.5
-    value: 4000.9
+    baseline: 2088.4
+    value: 3945.3
   - label: seq 2k, largest batch that fits (8)
-    baseline: 2566.1
-    value: 3053.5
+    baseline: 2329.9
+    value: 3454.6
   - label: seq 4k, batch 1
-    baseline: 2397.9
-    value: 3472.7
+    baseline: 2240.8
+    value: 3950.9
   - label: seq 4k, largest batch that fits (5)
-    baseline: 2548.6
-    value: 2987.7
+    baseline: 2309.0
+    value: 3284.2
   - label: seq 8k, batch 1
-    baseline: 2441.8
-    value: 2924.2
+    baseline: 2270.4
+    value: 3684.8
   - label: seq 8k, largest batch that fits (2)
-    baseline: 2517.0
-    value: 2970.9
+    baseline: 2277.4
+    value: 3335.7
   - label: seq 16k, batch 1
-    baseline: 2382.4
-    value: 2830.0
+    baseline: 2241.5
+    value: 3250.6
   - label: seq 16k, largest batch that fits (1)
-    baseline: 2382.4
-    value: 2830.0
+    baseline: 2241.5
+    value: 3250.6
 
 
 # ------------------------------------------------------------------------------------------------------------
@@ -177,7 +177,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal: every GPU measurement (one H200, 8 to 16 CPUs, 96 GiB) and the CPU test runs, about $33 in total, of which about $23 went to the official compare.py run."
+  used: "Modal ran the earlier H200 experiments and CPU tests, about $33 in total. The reported run, profiling and verification used a Colby H200 NVL, with $0 additional Modal spend."
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -212,10 +212,14 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: ["artifacts/opt-meta-sft/result.json"]
-agents: [{name: "omp", model: "anthropic/claude-fable-5-2"}]
-notes: "run.command sets HALO_GRADIENT_CHECKPOINTING_PLAN=auto in front of the row's measure command; the row's config is unchanged. The base checkout ignores the variable."
-limitations: "The gain is largest at small steps (1.45x to 1.98x at batch 1 up to 4k tokens) and about 1.2x once a step holds 8k tokens or more: there memory is full, every layer is still recomputed in the backward, and the time goes to the projection GEMMs. The plan keeps more activations, so batch-1 peaks rise (4k: 71.2 to 104.5 GiB); largest-batch peaks are unchanged. seq 32k fits on neither side. The head's step-1 gradient norm is lower than the base's at steps of 8k tokens or more (16k: 4.2 to 1.1); switching the kernels off restores the base's value, step 2 onward matches, and every loss check passes. The kernels accumulate in fp32 where upstream rounds to bf16, which is the likely cause, but I did not prove it against an fp32 reference. Measured on H200 only."
+artifacts: ["artifacts/opt-meta-sft/result.json", "artifacts/opt-meta-sft/recordings.jsonl", "artifacts/opt-meta-sft/profiles.jsonl"]
+agents:
+  - {name: "omp", model: "anthropic/claude-fable-5-2"}
+  - {name: "omp", model: "openai-codex/gpt-6.3-astra"}
+  - {name: "omp", model: "openai-codex/gpt-6.2-sol"}
+  - {name: "omp", model: "anthropic/claude-haiku-5-5"}
+notes: "The base ignores HALO_GRADIENT_CHECKPOINTING_PLAN=auto. The kit and row config are unchanged. The full compare.py run used code commit 4454cffae65c2634cd22ca921481aa86a38c2684. The separate five-step profiles compare b6ae7ee3 with that candidate before formatting. Step 3 records CUDA events and step 4 records CUDA operators."
+limitations: "Only one H200 was measured. The cache trades higher peak allocation for fewer matrix products. At 16k the step-1 gradient norm was 4.3 on the base and 1.1 on the candidate. The cause is unresolved. All loss checks passed, and the optimizer update records matched. Only the candidate fit 32k, at 2873.7 tokens/s/GPU and 127.1 GiB. That point has no speedup or paired checks."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

@@ -15,33 +15,24 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Three changes speed up LoRA SFT of Muse Glimmer 30B on one GPU. They keep the data, the loss and the trained parameters the same.
+At 8k tokens, keeping half the decoder layers' activations would exceed the memory budget. The output and rank activation of every LoRA projection fit. The checkpoint planner saves projections with the widest inputs first. Backward replays dropout in order for the adapter gradients but skips the cached matrix products.
 
-`halo/models/families/muse_glimmer.py` runs the four `1 + w` sandwich norms of every decoder layer on Halo's grouped RMS norm Triton kernel, and the SwiGLU on the fused GLU combine. Both go in through `patch_layer_forward`, so gradient checkpointing still covers the layers. The kernels are on by default; `HALO_MUSE_GLIMMER_KERNELS=0` brings back upstream's forwards, which also take any call the kernels can't.
-
-`gradient_checkpointing_plan: auto` measures and relaxes checkpointing on packed rows, and on unpacked rows that are all `max_length` tokens long, since every micro-batch of such a run has the same shape. `HALO_GRADIENT_CHECKPOINTING_PLAN` sets the field's default, because the row's config can't change.
-
-AdamWBF16 takes its multi-tensor launch on Hopper as well as on Blackwell.
+The frozen head scores supervised positions in chunks. Each chunk applies Glimmer's logit multiplier and cap, computes the loss and token metrics, and leaves only the hidden gradient for backward. This frees memory for the projection cache. The run also uses fused LoRA, sandwich and query/key norms, SwiGLU, checkpoint planning on fixed-length rows and the Hopper multi-tensor AdamWBF16 step.
 
 ## Result
 
-One H200, Muse Glimmer 30B at its pinned revision, seed 42, 25 steps, 3 interleaved repeats per side, from the official `compare.py run`. The geometric mean over the 9 points both sides fit goes from 2314.5 to 3127.6 tokens/s/GPU, a gain of 1.351. All 9 points are outside noise, and every repeat passes finite_loss, batch_digests, order, data, step1_loss, loss_band and loss_mean.
+On one H200, `compare.py run` measured **2,208.7 to 3,558.8 tokens/s/GPU (+61.13%)** across the nine points both sides fit. All checks passed across three interleaved repeats per side, 25 steps each, seed 42.
 
-| Point | Base tokens/s/GPU | Head tokens/s/GPU |
-|---|---|---|
-| seq 1k, batch 1 | 1505.6 | 2978.7 |
-| seq 1k, largest batch that fits (16) | 2591.9 | 3085.3 |
-| seq 2k, batch 1 | 2127.5 | 4000.9 |
-| seq 2k, largest batch that fits (8) | 2566.1 | 3053.5 |
-| seq 4k, batch 1 | 2397.9 | 3472.7 |
-| seq 4k, largest batch that fits (5) | 2548.6 | 2987.7 |
-| seq 8k, batch 1 | 2441.8 | 2924.2 |
-| seq 8k, largest batch that fits (2) | 2517.0 | 2970.9 |
-| seq 16k, batch 1 | 2382.4 | 2830.0 |
-| seq 16k, largest batch that fits (1) | 2382.4 | 2830.0 |
-| seq 32k, batch 1 and largest batch | does not fit on either side | |
+| Sequence | Batch 1, base → head | Largest batch, base → head |
+|---|---:|---:|
+| 1k | 1,824.9 → 3,690.4 | 16: 2,349.4 → 3,512.0 |
+| 2k | 2,088.4 → 3,945.3 | 8: 2,329.9 → 3,454.6 |
+| 4k | 2,240.8 → 3,950.9 | 5: 2,309.0 → 3,284.2 |
+| 8k | 2,270.4 → 3,684.8 | 2: 2,277.4 → 3,335.7 |
+| 16k | 2,241.5 → 3,250.6 | Same as batch 1 |
+| 32k | Base out of memory; head 2,873.7 | Same as batch 1 |
 
-`artifacts/opt-meta-sft/result.json` holds every repeat.
+`artifacts/opt-meta-sft/` holds the official result, per-launch recordings and separate profiles.
 
 ## How to reproduce
 
@@ -49,21 +40,23 @@ One H200, Muse Glimmer 30B at its pinned revision, seed 42, 25 steps, 3 interlea
 HALO_GRADIENT_CHECKPOINTING_PLAN=auto python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora-1gpu --point 4096x1
 ```
 
-It needs one GPU and takes about 2 minutes on an H200. The base checkout ignores the variable.
+This measures one point on either checkout in under 2 minutes. The base ignores the variable. For the full table:
+
+```bash
+HALO_GRADIENT_CHECKPOINTING_PLAN=auto python scripts/benchmarks/reference/compare.py run muse-glimmer-30b-sft-lora-1gpu --base f46dfdbb0bd1217101ed308fd449485d0602d01e --repeats 3
+```
 
 ## What it builds on
 
-Nothing outside Halo. The norm kernel, the fused GLU combine and the checkpointing plan are Halo's own.
+Halo's checkpoint scopes, centered RMS norm and fused GLU kernels, PyTorch and PEFT.
 
 ## Platforms used
 
-Modal ran every GPU measurement on one H200 and the CPU test runs, about $33 in total. About $23 of that went to the official `compare.py run`.
+Colby ran the reported comparison, profiles and tests on one H200 NVL. Earlier experiments used about $33 on Modal. This run spent $0 on Modal.
 
 ## Limits
 
-The gain is largest at small steps, 1.45x to 1.98x at batch 1 up to 4k tokens. Once a step holds 8k tokens or more it drops to about 1.2x: memory is full, every layer is still recomputed in the backward, and the time goes to the projection GEMMs. The plan keeps more activations, so batch-1 peaks rise (at 4k, 71.2 to 104.5 GiB). Peaks at the largest batch don't change. seq 32k fits on neither side.
-
-The head's step-1 gradient norm is lower than the base's at steps of 8k tokens or more (at 16k, 4.2 against 1.1). The check doesn't judge this number. With the kernels off the base's value comes back; from step 2 on the two sides match, and every loss check passes. The kernels accumulate in fp32 where upstream rounds to bf16, which is the likely cause, but I haven't proven it against an fp32 reference. I measured on H200 only.
+The cache raises peak allocation. At 16k the step-1 gradient norm fell from 4.3 to 1.1 for reasons I have not isolated. The optimizer update records matched. The kit excludes 32k from the gain because the base did not fit.
 
 ## Acknowledgment
 
