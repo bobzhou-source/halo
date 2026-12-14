@@ -6,7 +6,7 @@
 - Model: unsloth/gpt-oss-20b-BF16
 - Category (optimization tracks): weight-sync
 - Reference row (optimization tracks): gpt-oss-20b-weight-sync-ep2
-- Best-use tracks: modal
+- Best-use tracks: modal, lovable
 - Team lead: @bobzhou-source
 - Branch of the public fork that holds the final code: opt-gpt-oss-weight-sync
 
@@ -18,7 +18,7 @@ The vLLM client sends oversized banks from their own storage and packs expert bi
 
 ## Result
 
-Colby n15, job 98590, measured commit 4ad528f8d9 vs f46dfdbb0bd1: 52 files changed, 6529 insertions(+), 239 deletions(-). Median 0.931189 to 2.074644 syncs/s (1073.896 to 482.010 ms). Base repeats in ms: 1074.171, 1073.896, 1068.672. Head: 480.979, 482.010, 484.093. The official gain was +122.80% on three H200s over steps 3 to 20. Workload, reward, log-probability gap and generation length passed on all three interleaved repeats. See `artifacts/weight-sync-ep2/w5/`.
+Measured on three H200 GPUs, commit 4ad528f8d9 vs f46dfdbb0bd1: 52 files changed, 6529 insertions(+), 239 deletions(-). Median 0.931189 to 2.074644 syncs/s (1073.896 to 482.010 ms). Base repeats in ms: 1074.171, 1073.896, 1068.672. Head: 480.979, 482.010, 484.093. The official gain was +122.80% on three H200s over steps 3 to 20. Workload, reward, log-probability gap and generation length passed on all three interleaved repeats. See `artifacts/weight-sync-ep2/w5/`.
 
 ## How to reproduce
 
@@ -29,6 +29,12 @@ CUDA_VISIBLE_DEVICES=1,2 torchrun --nproc_per_node=2 scripts/training/grpo/onlin
 ```
 
 Score each launch with `rl_metrics.py ... --sync` and compare both sides with `compare.py rl gpt-oss-20b-weight-sync-ep2`.
+
+## Platforms used
+
+- Modal: earlier H200 development, sweeps, GPU tests, CPU checks and the earlier three-repeat comparison ($58.65).
+- Lovable: hosts the interactive writeup.
+- The reported comparison, profiles and exactness tests ran on three H200 GPUs.
 
 ## What it builds on
 

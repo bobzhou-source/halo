@@ -28,7 +28,7 @@ track: "opt-gpt-oss"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal"]
+partner_tracks: ["modal", "lovable"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
 title: "Pipeline EP expert collection, interleaving and vLLM weight loads"
@@ -123,8 +123,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal: earlier H200 development, sweeps, GPU tests, CPU checks and the earlier three-repeat comparison cost $58.65. Colby: the reported comparison, profiles and exactness tests ran on three H200s. No additional Modal spend."
-  url: ""           # where to look at what you built, for example a demo
+  used: "Modal: earlier H200 development, sweeps, GPU tests, CPU checks and the earlier three-repeat comparison cost $58.65. Lovable: hosts the interactive writeup. The reported comparison, profiles and exactness tests ran on three H200 GPUs."
+  url: "https://bobzhou0-halo-opt-gpt-oss.static.hf.space"         # where to look at what you built, for example a demo
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -151,9 +151,9 @@ final_review: false
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
+trajectories: ["competition/trajectories/opt-gpt-oss.jsonl.gz"]
 builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+writeup: "https://bobzhou0-halo-opt-gpt-oss.static.hf.space"       # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
@@ -162,7 +162,7 @@ artifacts: ["artifacts/weight-sync-ep2/w5/compare/result.json", "artifacts/weigh
 agents:
   - {name: "omp", model: "openai-codex/gpt-6.3-astra"}
   - {name: "omp", model: "anthropic/claude-fable-5-2"}
-notes: "Colby n15, job 98590, measured commit 4ad528f8d9 vs f46dfdbb0bd1: 52 files changed, 6529 insertions(+), 239 deletions(-). Median 0.931189 to 2.074644 syncs/s (1073.896 to 482.010 ms). Base repeats in ms: 1074.171, 1073.896, 1068.672. Head: 480.979, 482.010, 484.093. Start a fresh row vLLM server on GPU 0 with CUDA_DEVICE_MAX_CONNECTIONS=8 for each launch. Use CUDA_DEVICE_MAX_CONNECTIONS=1 on the trainer on GPUs 1 and 2 and an empty output directory. Both sides used these settings. Score with rl_metrics.py --sync and compare.py rl. The GPT-OSS pinned-routing CPU convention fails on k_proj.bias on both the untouched base and the candidate."
+notes: "Measured on three H200 GPUs, commit 4ad528f8d9 vs f46dfdbb0bd1: 52 files changed, 6529 insertions(+), 239 deletions(-). Median 0.931189 to 2.074644 syncs/s (1073.896 to 482.010 ms). Base repeats in ms: 1074.171, 1073.896, 1068.672. Head: 480.979, 482.010, 484.093. Start a fresh row vLLM server on GPU 0 with CUDA_DEVICE_MAX_CONNECTIONS=8 for each launch. Use CUDA_DEVICE_MAX_CONNECTIONS=1 on the trainer on GPUs 1 and 2 and an empty output directory. Both sides used these settings. Score with rl_metrics.py --sync and compare.py rl. The GPT-OSS pinned-routing CPU convention fails on k_proj.bias on both the untouched base and the candidate."
 limitations: "Measured on GPT-OSS-20B EP2 only. The server connection setting affects overlap. Only single-server vLLM pipelines chunks. A middle-chunk failure surfaces on the next chunk or close. Lower HALO_WEIGHT_SYNC_CHUNK_MB to reduce peak memory."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

@@ -344,7 +344,7 @@
      "generation_length_window_mean": 305.94444444444446,
      "seconds_per_sync": 1.0741710662841797,
      "rate": 0.9309504150574865,
-     "file": "/home/qzhou29/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/base-1/rl-metrics.json"
+     "file": "/work/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/base-1/rl-metrics.json"
     },
     {
      "reward_window_mean": 0.875,
@@ -352,7 +352,7 @@
      "generation_length_window_mean": 153.44444444444446,
      "seconds_per_sync": 1.0738961100578308,
      "rate": 0.9311887720183181,
-     "file": "/home/qzhou29/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/base-2/rl-metrics.json"
+     "file": "/work/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/base-2/rl-metrics.json"
     },
     {
      "reward_window_mean": 0.8819444444444444,
@@ -360,7 +360,7 @@
      "generation_length_window_mean": 172.0,
      "seconds_per_sync": 1.0686715245246887,
      "rate": 0.9357412236138399,
-     "file": "/home/qzhou29/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/base-3/rl-metrics.json"
+     "file": "/work/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/base-3/rl-metrics.json"
     }
    ],
    "head_rate": 2.074644441781666,
@@ -376,7 +376,7 @@
      "generation_length_window_mean": 290.7986111111111,
      "seconds_per_sync": 0.48097938299179077,
      "rate": 2.0790911946782296,
-     "file": "/home/qzhou29/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/head-1/rl-metrics.json"
+     "file": "/work/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/head-1/rl-metrics.json"
     },
     {
      "reward_window_mean": 0.8680555555555556,
@@ -384,7 +384,7 @@
      "generation_length_window_mean": 237.5625,
      "seconds_per_sync": 0.4820103049278259,
      "rate": 2.074644441781666,
-     "file": "/home/qzhou29/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/head-2/rl-metrics.json"
+     "file": "/work/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/head-2/rl-metrics.json"
     },
     {
      "reward_window_mean": 0.8541666666666666,
@@ -392,7 +392,7 @@
      "generation_length_window_mean": 361.7916666666667,
      "seconds_per_sync": 0.48409339785575867,
      "rate": 2.065717079450775,
-     "file": "/home/qzhou29/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/head-3/rl-metrics.json"
+     "file": "/work/halo-astra-635a217a/w5.ZPStrPLD/official-98590-1/runs/head-3/rl-metrics.json"
     }
    ],
    "noise_margin": 0.012892922717850412,
