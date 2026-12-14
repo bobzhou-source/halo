@@ -169,3 +169,7 @@ def test_real_chat_template_renders_tool_ending_prompts_and_splits_only_the_fina
             ).replace("0.75", "0.9")
             == original
         )
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

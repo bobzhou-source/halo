@@ -24,7 +24,6 @@ dataset: bobzhou0/halo-forecasting-dataset:stage2_calibration@train
 # --- Offline GRPO ---
 policy_gradient_formulation: reinforce
 loss_type: dapo
-min_log_prob: -3.0
 kl_beta: 0.05
 advantage_method: centered
 drop_degenerate_groups: true
@@ -34,7 +33,6 @@ polyak_ema_decay: 0.99
 # --- Training ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-num_train_epochs: 1
 gradient_accumulation_steps: 4
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:

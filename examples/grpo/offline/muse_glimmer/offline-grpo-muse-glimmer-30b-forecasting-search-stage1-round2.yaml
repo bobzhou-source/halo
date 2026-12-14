@@ -32,7 +32,6 @@ polyak_ema_decay: 0.99
 # --- Training (80 steps, a save every 20) ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-num_train_epochs: 1
 gradient_accumulation_steps: 8
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
