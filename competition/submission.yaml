@@ -34,7 +34,7 @@ partner_tracks: ["modal"]
 title: "Pipeline EP expert collection, interleaving and vLLM weight loads"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Each EP peer sends only its own shard. A Triton kernel interleaves BF16 gate and up values without changing their bits. The sender stages the next chunk during the current load, starts pause during preparation and fences buffer reuse with CUDA events. The vLLM client sends oversized banks directly and packs expert biases ahead of smaller banks in 3 GiB chunks over three 512 MiB buffers."
+description: "Each EP peer sends only its own shard. A Triton kernel interleaves BF16 gate and up values without changing their bits. The sender stages the next chunk during the current load, starts pause during preparation and fences buffer reuse with CUDA events. The vLLM client sends oversized banks directly and packs expert biases ahead of smaller banks in 4.5 GiB chunks. Each packed buffer closes after it crosses 1 GiB."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -73,16 +73,16 @@ result:
   unit: syncs/s
   repeats: 3
   seed: 42
-  baseline: 0.936
-  value: 1.95
+  baseline: 0.931
+  value: 2.07
   conditions: 'reference row gpt-oss-20b-weight-sync-ep2 (scripts/benchmarks/reference/rows.yaml), 20 steps on 3 GPUs, each
-    launch scored by rl_metrics.py, 3 interleaved repeats per side, base f46dfdbb0bd1217101ed308fd449485d0602d01e, gain 2.0870
-    (+108.70%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted as 1.0 (none).
+    launch scored by rl_metrics.py, 3 interleaved repeats per side, base f46dfdbb0bd1217101ed308fd449485d0602d01e, gain 2.2280
+    (+122.80%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted as 1.0 (none).
     Not measured: none. Checks passed on every repeat: workload, reward, logprob_gap, generation_length.'
   points:
   - label: steps 3 to 20
-    baseline: 0.936
-    value: 1.95
+    baseline: 0.931
+    value: 2.07
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -158,11 +158,11 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: ["artifacts/weight-sync-ep2/w4/compare/result.json", "artifacts/weight-sync-ep2/w4/runs/base-1/rl-metrics.json", "artifacts/weight-sync-ep2/w4/runs/base-2/rl-metrics.json", "artifacts/weight-sync-ep2/w4/runs/base-3/rl-metrics.json", "artifacts/weight-sync-ep2/w4/runs/head-1/rl-metrics.json", "artifacts/weight-sync-ep2/w4/runs/head-2/rl-metrics.json", "artifacts/weight-sync-ep2/w4/runs/head-3/rl-metrics.json"]
+artifacts: ["artifacts/weight-sync-ep2/w5/compare/result.json", "artifacts/weight-sync-ep2/w5/runs/base-1/rl-metrics.json", "artifacts/weight-sync-ep2/w5/runs/base-2/rl-metrics.json", "artifacts/weight-sync-ep2/w5/runs/base-3/rl-metrics.json", "artifacts/weight-sync-ep2/w5/runs/head-1/rl-metrics.json", "artifacts/weight-sync-ep2/w5/runs/head-2/rl-metrics.json", "artifacts/weight-sync-ep2/w5/runs/head-3/rl-metrics.json"]
 agents:
   - {name: "omp", model: "openai-codex/gpt-6.3-astra"}
   - {name: "omp", model: "anthropic/claude-fable-5-2"}
-notes: "Colby n15, job 98267, measured commit 0f7cc8e49e vs f46dfdbb0bd1: 45 files changed, 3530 insertions(+), 234 deletions(-). Median 0.936432 to 1.954334 syncs/s (1067.883 to 511.683 ms). Base repeats in ms: 1065.173, 1068.047, 1067.883. Head: 510.536, 512.032, 511.683. Start a fresh row vLLM server on GPU 0 with CUDA_DEVICE_MAX_CONNECTIONS=8 for each launch. Use CUDA_DEVICE_MAX_CONNECTIONS=1 on the trainer on GPUs 1 and 2 and an empty output directory. Both sides used these settings. Score with rl_metrics.py --sync and compare.py rl. The GPT-OSS pinned-routing CPU convention fails on k_proj.bias on both the untouched base and the candidate."
+notes: "Colby n15, job 98590, measured commit 4ad528f8d9 vs f46dfdbb0bd1: 52 files changed, 6529 insertions(+), 239 deletions(-). Median 0.931189 to 2.074644 syncs/s (1073.896 to 482.010 ms). Base repeats in ms: 1074.171, 1073.896, 1068.672. Head: 480.979, 482.010, 484.093. Start a fresh row vLLM server on GPU 0 with CUDA_DEVICE_MAX_CONNECTIONS=8 for each launch. Use CUDA_DEVICE_MAX_CONNECTIONS=1 on the trainer on GPUs 1 and 2 and an empty output directory. Both sides used these settings. Score with rl_metrics.py --sync and compare.py rl. The GPT-OSS pinned-routing CPU convention fails on k_proj.bias on both the untouched base and the candidate."
 limitations: "Measured on GPT-OSS-20B EP2 only. The server connection setting affects overlap. Only single-server vLLM pipelines chunks. A middle-chunk failure surfaces on the next chunk or close. Lower HALO_WEIGHT_SYNC_CHUNK_MB to reduce peak memory."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

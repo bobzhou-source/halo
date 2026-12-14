@@ -14,11 +14,11 @@
 
 Each EP peer sends only its own shard to the forwarding rank. A Triton kernel interleaves BF16 gate and up weights without floating-point arithmetic. The trainer starts the pause while preparing weights, stages the next chunk during the current load and uses CUDA events to protect buffers still in use.
 
-The vLLM client sends oversized banks from their own storage and packs expert biases before smaller banks. Three 512 MiB buffers per receiver and 3 GiB chunks let vLLM load one buffer while receiving another. EP2 and EP1 both preserved the served values exactly.
+The vLLM client sends oversized banks from their own storage and packs expert biases before smaller banks. A 4.5 GiB chunk fits three expert layers. Closing each buffer after it crosses 1 GiB lets vLLM load one layer while receiving another. EP2 and EP1 both preserved the served values exactly.
 
 ## Result
 
-Colby n15, job 98267, measured commit 0f7cc8e49e vs f46dfdbb0bd1: 45 files changed, 3530 insertions(+), 234 deletions(-). Median 0.936432 to 1.954334 syncs/s (1067.883 to 511.683 ms). Base repeats in ms: 1065.173, 1068.047, 1067.883. Head: 510.536, 512.032, 511.683. The official gain was +108.70% on three H200s over steps 3 to 20. Workload, reward, log-probability gap and generation length passed on all three interleaved repeats. See `artifacts/weight-sync-ep2/w4/`.
+Colby n15, job 98590, measured commit 4ad528f8d9 vs f46dfdbb0bd1: 52 files changed, 6529 insertions(+), 239 deletions(-). Median 0.931189 to 2.074644 syncs/s (1073.896 to 482.010 ms). Base repeats in ms: 1074.171, 1073.896, 1068.672. Head: 480.979, 482.010, 484.093. The official gain was +122.80% on three H200s over steps 3 to 20. Workload, reward, log-probability gap and generation length passed on all three interleaved repeats. See `artifacts/weight-sync-ep2/w5/`.
 
 ## How to reproduce
 
@@ -37,7 +37,7 @@ nothing
 ## Limits
 
 - Pipelining is on for vLLM only. SGLang's stager reuses one arena, so its next chunk would overwrite one still being sent.
-- A failed middle chunk now raises at the next chunk or at the close, not in its own call. The engine is marked unusable either way.
+- A failed pipelined chunk now raises at the next chunk or at the close, not in its own call. The engine is marked unusable either way.
 - Step 1's push gains less than the steady pushes.
 - Lower `HALO_WEIGHT_SYNC_CHUNK_MB` to trade overlap for lower peak memory. The GPT-OSS pinned-routing CPU convention fails on both the base and this branch.
 - Measured on gpt-oss-20b at EP2 on H200 only.
