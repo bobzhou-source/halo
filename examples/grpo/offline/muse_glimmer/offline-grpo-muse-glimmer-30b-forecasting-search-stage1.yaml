@@ -6,6 +6,7 @@
 # turn share the episode's centered advantage. The reward is a strictly proper Brier + clipped-log forecast term
 # minus forced-answer and excess-call costs (forecasting/rewards.py search_reward). dataset is a string because a
 # str|list field cannot be a CLI override.
+# Stage 1, round 1 of the final adapter: the Polyak-EMA adapter at step 126 is the round-2 starting point.
 # Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline <this config> -n 1
 #
 # Held by the field default, so they are not restated (the examples parse gate rejects a no-op line):
@@ -21,6 +22,7 @@ model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
 use_liger_kernel: false
 
 # --- Dataset ---
+dataset: bobzhou0/halo-forecasting-dataset:stage1_round1@train
 
 # --- Offline GRPO ---
 loss_type: dr_grpo
@@ -50,6 +52,7 @@ max_prompt_length: 2048
 max_completion_length: 30720
 
 # --- Output ---
+output_dir: checkpoints/offline-grpo-muse-glimmer-30b-forecasting-search-stage1
 save_steps: 0.0834
 
 # --- Logging ---
