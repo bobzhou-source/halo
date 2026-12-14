@@ -28,7 +28,7 @@ track: "opt-meta"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal"]
+partner_tracks: ["modal", "lovable"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
 title: "Reuse LoRA projections during checkpoint replay and chunk the frozen Muse Glimmer head"
@@ -177,8 +177,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal ran the earlier H200 experiments and CPU tests, about $33 in total. The reported run, profiling and verification used a Colby H200 NVL, with $0 additional Modal spend."
-  url: ""           # where to look at what you built, for example a demo
+  used: "modal: ran the earlier H200 experiments and CPU tests, about $33 in total; the reported run, profiling and verification used 1 x H200 GPU, with $0 additional Modal spend. lovable: hosts the writeup."
+  url: "https://bobzhou0-halo-opt-meta.static.hf.space"  # where to look at what you built, for example a demo
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -205,9 +205,9 @@ final_review: false
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
+trajectories: ["competition/trajectories/opt-meta.jsonl.gz"]
 builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+writeup: "https://bobzhou0-halo-opt-meta.static.hf.space"  # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
