@@ -33,7 +33,6 @@ Score each launch with `rl_metrics.py ... --sync` and compare both sides with `c
 ## Platforms used
 
 - Modal: earlier H200 development, sweeps, GPU tests, CPU checks and the earlier three-repeat comparison ($58.65).
-- Lovable: hosts the interactive writeup.
 - The reported comparison, profiles and exactness tests ran on three H200 GPUs.
 
 ## What it builds on
