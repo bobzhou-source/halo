@@ -1,0 +1,7 @@
+brier mean_diff=-0.022893 ci95=[-0.044392, -0.001663] p=0.039000 n_clusters=300
+log_score mean_diff=0.168249 ci95=[0.089214, 0.254058] p=0.000000 n_clusters=300
+ece mean_diff=-0.046153 ci95=[-0.082654, -0.015263] p=0.003000 n_clusters=300
+reliability mean_diff=-0.024082 ci95=[-0.043205, -0.006700] p=0.006000 n_clusters=300
+resolution mean_diff=-0.000382 ci95=[-0.016337, 0.014664] p=0.952000 n_clusters=300
+uncertainty mean_diff=0.000000 ci95=[0.000000, 0.000000] p=1.000000 n_clusters=300
+malformed_rate diff=-0.016667

@@ -1,0 +1,75 @@
+# Stage 2, learned calibration: a fresh rank-16 LoRA on Muse Glimmer 30B with the stage-1 rank-32 adapter merged in
+# (KL anchored to it), DP=2 on two H200s, 100 steps. Rows (forecasting/calibration_rows.py): the prompt is a training
+# question plus the trailing whole tool exchanges of one of its stage-1 search episodes (no loss); the two
+# completions are the original final turn (reward 0) and the same reasoning with the calibration line and the
+# shrunk answer g(p), logit g(p) = 0.5 * logit(clip(p, 0.005, 0.995)) (reward 1). The raw step-100 adapter is
+# composed at scale 1.0 onto the stage-1 adapter into the released rank-48 LoRA on the stock base
+# (compose_lora.py in competition/artifacts/final/run).
+# Merge first: python scripts/after_training/merge_peft_adapters.py --adapter_dir <stage-1 composed adapter>
+#   --output_dir checkpoints/muse-glimmer-30b-forecasting-stage1-merged --streaming
+# Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True torchrun --nproc_per_node=2 scripts/training/grpo/offline.py <this config>
+#
+# Held by the field default, so they are not restated (the examples parse gate rejects a no-op line):
+# max_grad_norm: 1.0
+# report_to: none
+# LoRA uses ModelArguments defaults: rank 16, alpha 32.
+
+# --- Model ---
+model_name_or_path: checkpoints/muse-glimmer-30b-forecasting-stage1-merged
+use_liger_kernel: false
+
+# --- Dataset ---
+dataset: bobzhou0/halo-forecasting-dataset:stage2_calibration@train
+
+# --- Offline GRPO ---
+policy_gradient_formulation: reinforce
+loss_type: dapo
+min_log_prob: -3.0
+kl_beta: 0.05
+advantage_method: centered
+drop_degenerate_groups: true
+use_chunked_grpo_logprobs: true
+polyak_ema_decay: 0.99
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 5.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 5
+adam_beta1: 0.80
+adam_epsilon: 1.0e-5
+max_steps: 100
+
+# --- Sequence lengths ---
+max_prompt_length: 12288
+max_completion_length: 1536
+
+# --- Output ---
+output_dir: checkpoints/offline-grpo-muse-glimmer-30b-forecasting-calibration-stage2
+save_steps: 20
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+
+# --- Data ---
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- LoRA ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(original_attention\.)?(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Chat template ---
+chat_template: jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja
+force_chat_template: true
+reasoning_effort_field: reasoning_effort
+tools_field: tools
+generate_eval_examples: false

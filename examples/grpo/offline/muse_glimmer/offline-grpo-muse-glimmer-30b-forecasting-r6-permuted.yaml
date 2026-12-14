@@ -5,7 +5,7 @@
 # (offline GRPO masks every non-assistant message of a multi-turn completion), so every tool-call turn and the answer
 # turn share the episode's centered advantage. The reward is a strictly proper Brier + clipped-log forecast term
 # minus forced-answer and excess-call costs (forecasting/rewards.py search_reward). dataset is a string because a
-# str|list field cannot be a CLI override. The matched control: the groups of r6-main with the outcomes permuted
+# str|list field cannot be a CLI override. The matched control: the groups of the search-stage1 recipe with the outcomes permuted
 # across questions.
 # Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline <this config> -n 1
 #

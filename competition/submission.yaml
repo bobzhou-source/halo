@@ -28,13 +28,13 @@ track: "ft-meta"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal", "firecrawl", "openrouter"]
+partner_tracks: ["modal", "firecrawl", "openrouter", "lovable"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Offline GRPO for calibrated chronological forecasting on Muse-Glimmer-30B, with a permuted-outcome control"
+title: "Search-augmented RL plus learned calibration turns Muse-Glimmer-30B into a calibrated archive-search forecaster"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "LoRA offline GRPO (Halo) on Muse-Glimmer-30B for yes/no forecasting under a strict chronological split: eight base-model completions per training question, rewarded by the clamped log score of the true outcome with ties broken by an outcome-blind LLM judge (rank-preserving float64 shaping, forecasting/rewards.py), a Polyak EMA (0.995) of the LoRA weights as the export (halo/callbacks/polyak_ema.py), and an identical run on permuted outcomes as a falsification control. Measured result: the trained adapter is worse calibrated than the base model on test (Brier 0.206851 vs 0.202571, ECE up, p for Brier 0.104), with no loss on MMLU, GSM8K or instruction checks."
+description: "Two-stage LoRA offline GRPO (Halo) on Muse-Glimmer-30B for dated yes/no forecasting with web_search and fetch_page over a 1,264,579-document pre-cutoff archive. Stage 1 search-augmented RL trains on whole on-policy search episodes (4 per question) with a strictly proper Brier + log reward and assistant-turn masking; Stage 2 learned calibration trains the final answer turn to shrink its estimate, logit g(p) = 0.5 * logit(p). The three LoRAs compose exactly into one rank-48 adapter. On the held-out Oct-Dec 2026 split (n=600) it improves Brier 0.2219 -> 0.2073 (p 0.077), log score -0.7569 -> -0.6126 (p < 0.001) and ECE 0.1844 -> 0.1508 (p 0.025) over the same base model with the same tools, with 0 malformed answers and no loss on general checks; it regresses on ForecastBench market questions that carry the crowd price."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -55,11 +55,11 @@ base_commit: "f46dfdbb0bd1217101ed308fd449485d0602d01e"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "python -m forecasting.eval --model meta-models/Muse-Glimmer-30B --adapter bobzhou0/muse-glimmer-30b-forecasting-lora --data bobzhou0/muse-glimmer-forecasting-eval --split test --seeds 0 1 2 --out /tmp/ftmeta-eval-trained"
+  command: "python -m forecasting.eval --backend vllm --search --temperature 0.7 --top-p 1.0 --max-tokens 4096 --max-num-batched-tokens 16384 --news-db $ARCHIVE --split forecastbench_2026 --seeds 0 --data $DATA/forecastbench_2026_blind.jsonl --candidates trained=$ADAPTER --out /tmp/ftmeta-fb-blind"
   config: ""
   gpus: 1
-  hardware: "H200"
-  minutes: 25
+  hardware: "RTX 6000 PRO"
+  minutes: 80
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -69,36 +69,32 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: "Brier score of P(YES) on the 500-question chronological test split, 3 sampling seeds pooled (lower is better)"
+  metric: "Brier score of P(YES) on the fresh split (200 questions resolved 2026-10-01 to 2026-12-11), 3 sampling seeds pooled, n=600 (lower is better)"
   unit: "Brier score"
-  baseline: 0.202571
-  value: 0.206851
+  baseline: 0.22193
+  value: 0.20731
   repeats: 3
   seed: 42
-  conditions: "eval_command on the transformers backend, one H200, halo:hopper 1.3.1 image; sampling seeds 0, 1, 2; temperature 0.7, top_p 1.0, at most 2,048 new tokens, reasoning_effort medium, muse-glimmer-reasoning-effort.jinja chat template; a missing probability scores as 0.5. result.seed is the training seed (TrainingArguments default)."
+  conditions: "forecasting.eval --backend vllm --search over the same 1,264,579-document archive for both sides, one H200; sampling seeds 0, 1, 2; temperature 0.7, top_p 1.0, at most 4,096 new tokens per turn, muse-glimmer-reasoning-effort.jinja chat template; a missing probability scores as 0.5. Baseline is the base model with the same search tools and archive. run.command is the smallest of these evals (ForecastBench blind, 80 minutes on one RTX 6000 PRO). result.seed is the training seed (TrainingArguments default)."
   points:
-    - {label: "test Brier, transformers backend (eval_command)", baseline: 0.202571, value: 0.206851}
-    - {label: "test log score, transformers backend (higher is better)", baseline: -0.616962, value: -0.633978}
-    - {label: "test ECE, transformers backend", baseline: 0.092932, value: 0.114618}
-    - {label: "test Brier, vLLM backend", baseline: 0.202601, value: 0.207169}
-    - {label: "test log score, vLLM backend (higher is better)", baseline: -0.615429, value: -0.636892}
-    - {label: "test ECE, vLLM backend", baseline: 0.091870, value: 0.114820}
-    - {label: "test Murphy reliability, vLLM backend", baseline: 0.010789, value: 0.015103}
-    - {label: "test Murphy resolution, vLLM backend (higher is better)", baseline: 0.035481, value: 0.034595}
-    - {label: "test Brier, vLLM backend, seed 0", baseline: 0.206219, value: 0.203879}
-    - {label: "test Brier, vLLM backend, seed 1", baseline: 0.198637, value: 0.209073}
-    - {label: "test Brier, vLLM backend, seed 2", baseline: 0.202947, value: 0.208557}
-    - {label: "permuted-outcome control, test Brier, vLLM (value = control adapter)", baseline: 0.202601, value: 0.212179}
-    - {label: "permuted-outcome control, test ECE, vLLM (value = control adapter)", baseline: 0.091870, value: 0.116424}
-    - {label: "fresh Manifold split (200 questions resolved 2026-10-01 to 2026-12-11) Brier, vLLM", baseline: 0.326665, value: 0.337605}
-    - {label: "fresh split log score, vLLM (higher is better)", baseline: -1.132291, value: -1.188826}
-    - {label: "fresh split ECE, vLLM", baseline: 0.280679, value: 0.294589}
-    - {label: "fresh split Murphy reliability, vLLM", baseline: 0.103620, value: 0.116013}
-    - {label: "fresh split Murphy resolution, vLLM (higher is better)", baseline: 0.020817, value: 0.020582}
-    - {label: "permuted-outcome control, fresh Brier, vLLM (value = control adapter)", baseline: 0.326665, value: 0.335657}
-    - {label: "general check, MMLU accuracy (300 items, paired)", baseline: 0.906667, value: 0.923333}
-    - {label: "general check, GSM8K accuracy (300 items, paired)", baseline: 0.96, value: 0.97}
-    - {label: "general check, instruction checks accuracy (150 items, paired)", baseline: 1.0, value: 1.0}
+    - {label: "fresh Brier", baseline: 0.22193, value: 0.20731}
+    - {label: "fresh log score (higher is better)", baseline: -0.75687, value: -0.61261}
+    - {label: "fresh ECE", baseline: 0.18442, value: 0.15084}
+    - {label: "fresh malformed rate", baseline: 0.02, value: 0.0}
+    - {label: "fresh Murphy reliability", baseline: 0.04267, value: 0.03127}
+    - {label: "fresh Brier, Stage 1 search-augmented RL only (value = Stage 1 adapter)", baseline: 0.22193, value: 0.22102}
+    - {label: "dev_2026 hard split Brier (n=300)", baseline: 0.26728, value: 0.24439}
+    - {label: "dev_2026 log score (higher is better)", baseline: -0.86611, value: -0.69786}
+    - {label: "dev_2026 ECE", baseline: 0.21142, value: 0.16527}
+    - {label: "ForecastBench 2026-09-27 blind Brier (n=200)", baseline: 0.18248, value: 0.1824}
+    - {label: "ForecastBench blind log score (higher is better)", baseline: -0.55352, value: -0.5409}
+    - {label: "ForecastBench blind ECE", baseline: 0.08134, value: 0.0434}
+    - {label: "ForecastBench market questions with freeze values Brier (n=100), a regression", baseline: 0.13135, value: 0.15749}
+    - {label: "ForecastBench market questions with freeze values, Stage 1 only (value = Stage 1 adapter)", baseline: 0.13135, value: 0.12869}
+    - {label: "general check overall accuracy (750 items, paired)", baseline: 0.948, value: 0.94933}
+    - {label: "general check MMLU accuracy (300 items)", baseline: 0.91667, value: 0.92}
+    - {label: "general check GSM8K accuracy (300 items)", baseline: 0.95333, value: 0.95333}
+    - {label: "general check instruction checks (150 items)", baseline: 1.0, value: 1.0}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -122,13 +118,13 @@ optimization:
 # ------------------------------------------------------------------------------------------------------------
 finetune:
   checkpoint: "https://huggingface.co/bobzhou0/muse-glimmer-30b-forecasting-lora"
-  recipe: "examples/grpo/offline/muse_glimmer/offline-grpo-muse-glimmer-30b-forecasting-lora.yaml"
-  command: "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline examples/grpo/offline/muse_glimmer/offline-grpo-muse-glimmer-30b-forecasting-lora.yaml -n 1"
-  dataset: "https://huggingface.co/datasets/bobzhou0/muse-glimmer-forecasting-train"
+  recipe: "examples/grpo/offline/muse_glimmer/offline-grpo-muse-glimmer-30b-forecasting-calibration-stage2.yaml"
+  command: "bash competition/artifacts/final/run/build_adapter.sh  # after the three recipes it lists: examples/grpo/offline/muse_glimmer/offline-grpo-muse-glimmer-30b-forecasting-search-stage1.yaml, search-stage1-round2.yaml, calibration-stage2.yaml"
+  dataset: "https://huggingface.co/datasets/bobzhou0/halo-forecasting-dataset"
   dataset_code: "forecasting/"
-  generated_with: ["modal: meta-models/Muse-Glimmer-30B", "openrouter: anthropic/claude-haiku-5.5"]
-  eval_command: "python -m forecasting.eval --model meta-models/Muse-Glimmer-30B --data bobzhou0/muse-glimmer-forecasting-eval --split test --seeds 0 1 2 --out /tmp/ftmeta-eval"
-  eval_data: "https://huggingface.co/datasets/bobzhou0/muse-glimmer-forecasting-eval"
+  generated_with: ["university GPU cluster: meta-models/Muse-Glimmer-30B (search episodes)", "modal: meta-models/Muse-Glimmer-30B (earlier rounds)", "firecrawl: dated web evidence (earlier rounds)", "openrouter: anthropic/claude-haiku-5.5 (earlier rounds)"]
+  eval_command: "bash competition/artifacts/final/run/eval.sh"
+  eval_data: "https://huggingface.co/datasets/bobzhou0/halo-forecasting-dataset"
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -138,7 +134,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal: every model job (rollout generation, both 800-step training runs, all evals) on H200s, the in-image CPU test runs, and the CPU shards of the judge scoring; all apps prefixed ftmeta, USD 46.21 in total. Firecrawl: dated web evidence for training and eval questions, kept only when published before each question's forecast date (2,810 credits). OpenRouter: anthropic/claude-haiku-5.5 as the outcome-blind judge that broke reward ties (9,133 completions scored, 0 failed, USD 3.20)."
+  used: "Modal: H200 jobs for rollouts, training and evals of the earlier rounds and the in-image CPU tests (apps prefixed ftmeta, USD 46.21). Firecrawl: dated web evidence for the earlier-round training and eval questions, kept only when published before each forecast date (2,810 credits). OpenRouter: anthropic/claude-haiku-5.5 as the outcome-blind judge for earlier-round reward ties (9,133 completions, USD 3.20). Lovable: hosts the writeup. The final two-stage training and evals ran on a university GPU cluster."
   url: ""
   video: ""
 
@@ -166,20 +162,19 @@ final_review: false
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
-builds_on: ["LightningRodLabs/future-as-label-paper-training-dataset (revision a7b6dcd4cf32501ce51b0a6c1a264af41288ca86): source of the training, dev and test questions and outcomes", "Manifold Markets public API: source of the 200-question fresh split"]
+trajectories: ["competition/trajectories/ft-meta.jsonl.gz"]
+builds_on: ["Manifold, Kalshi and Polymarket public APIs: training, dev and fresh questions and outcomes", "ForecastBench 2026-09-27 round (forecastingresearch/forecastbench-datasets): external eval", "Common Crawl CC-NEWS and commoncrawl/atlantic-cc-v1.0: search archive", "nikhilchandak/OpenForecaster-8B and LightningRodLabs/foresight-32B: baselines"]
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: ["competition/artifacts/eval-metrics.json", "competition/artifacts/compare-test.txt", "competition/artifacts/compare-fresh.txt", "competition/artifacts/compare-hf-test.txt", "competition/artifacts/general-check.json", "competition/artifacts/train-results.json", "competition/artifacts/contamination.json", "competition/artifacts/openrouter-telemetry.json", "competition/artifacts/firecrawl-telemetry.json"]
+artifacts: ["competition/artifacts/final/metrics-summary.json", "competition/artifacts/final/compare-fresh-trained-vs-base.txt", "competition/artifacts/final/compare-fresh-stage1-vs-base.txt", "competition/artifacts/final/compare-dev-trained-vs-base.txt", "competition/artifacts/final/compare-forecastbench-blind-trained-vs-base.txt", "competition/artifacts/final/compare-forecastbench-freeze-trained-vs-base.txt", "competition/artifacts/final/compare-forecastbench-freeze-stage1-vs-base.txt", "competition/artifacts/final/general-check.json", "competition/artifacts/final/run/compose_lora.py", "competition/artifacts/final/run/build_adapter.sh", "competition/artifacts/final/run/eval.sh"]
 agents:
-  - {name: "omp", model: "anthropic/claude-fable-5-2"}
-  - {name: "omp subagents", model: "anthropic/claude-opus-5-5"}
-  - {name: "omp subagents", model: "openai-codex/gpt-6.2-sol"}
-notes: "Score the trained model by adding --adapter bobzhou0/muse-glimmer-30b-forecasting-lora to eval_command (that is run.command). Significance is a 2,000-resample cluster bootstrap over questions (forecasting/eval.py --compare); differences are trained minus base. Test, transformers backend: Brier +0.004280 (p 0.104), log score -0.017015 (p 0.047), ECE +0.021685 (p 0.025). Diff-in-diff against the permuted-outcome control (trained minus control), vLLM test: Brier -0.005009 (p 0.086), log score +0.009401 (p 0.271), ECE -0.001604 (p 0.903); fresh: Brier +0.001949 (p 0.733), log score -0.073709 (p 0.011). The two backends agree on the base model (transformers minus vLLM Brier -0.000031, p 0.998). Train/eval overlap audit (artifacts/contamination.json): every training forecast date precedes every eval forecast date, and after removal 0 exact, 0 near-duplicate and 0 same-event pairs remain between train and dev, test or fresh. Both runs read the 1,600 offline rows from a Modal volume copy that matches the Hub splits row for row; the recipes now name the Hub splits. General check overall accuracy, paired: 0.946667 base vs 0.957333 trained (difference 95% interval 0.001333 to 0.021333)."
-limitations: "Training made calibration worse, not better: the trained adapter forecasts more extreme probabilities (on test, vLLM, the share of forecasts at or below 0.05 or at or above 0.95 rises from 0.192 to 0.234) and its reliability term grows. The likely cause is the default quantile_norm advantage, a rank transform under which the expected log score is no longer a proper target, so a group's most extreme completion on the realized side wins regardless of margin; z_norm keeps the reward magnitudes and was not tested. The MiniMax-M4 asymmetric advantage clip was not applied (it needs a trainer change awaiting approval), and White Circle policy checks were not run (the API key was rejected). Training questions resolve as late as 2025-10-08, after the test forecast dates, so only the fresh split is free of later outcome knowledge. The instruction check sits at 1.0 for both models and cannot show a gain. Modal spend for this submission was USD 46.21 by the 2026-12-11 billing report."
+  - {name: "omp", model: "anthropic/claude (orchestrator)"}
+  - {name: "omp subagents", model: "anthropic/claude and openai-codex/gpt"}
+notes: "Significance is a 2,000-resample paired cluster bootstrap over questions (forecasting/eval.py --compare); differences are trained minus base. Fresh: Brier -0.0146 [-0.0314, 0.0009] p 0.077; log score +0.1443 [0.0616, 0.2372] p < 0.001; ECE -0.0336 p 0.025; Murphy reliability -0.0114 p 0.081. Dev: Brier -0.0229 [-0.0444, -0.0017] p 0.039; log +0.168 p < 0.001; ECE -0.046 p 0.003. ForecastBench blind: Brier -0.0001 p 0.986. ForecastBench with freeze values: +0.0261 [0.0063, 0.0504] p 0.007 (Stage 1 alone -0.0027 p 0.531; raw crowd price 0.1291). External baselines on fresh, each with its native prompt and pre-cutoff retrieval: OpenForecaster-8B 0.2947, foresight-32B 0.3403; a commercial Flash baseline (gemini-3.8-flash) scored 0.2086 in an earlier run. 10-bin calibration and all metrics: artifacts/final/metrics-summary.json. Temporal audit: 0 of 4,000 Stage 1 training episodes retrieved a document crawled on or after the forecast date. The model and dataset repositories on HuggingFace are private until the final submission. run.command needs the archive (ARCHIVE), the eval files of the dataset (DATA) and the adapter (ADAPTER) as local paths."
+limitations: "The Stage 2 calibration map is a fixed slope that ignores context: on ForecastBench market questions with the crowd price at the freeze date it pulls crowd-anchored forecasts toward 0.5 and loses to the base model (0.1575 vs 0.1314, p 0.007) and to the raw crowd (0.1291); a context-dependent map is untested. Fresh-split Brier improves at p 0.077, not significant at 0.05, though log score and ECE are; Stage 1 alone does not beat the base on fresh Brier. The 6.1 GB search archive is not uploaded (its build code is), and each eval takes more than an hour on one GPU, past the 30-minute rerun budget. External baselines searched the 1.1 GB news-only archive. White Circle policy checks were not run."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

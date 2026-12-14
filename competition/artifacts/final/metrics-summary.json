@@ -1,0 +1,443 @@
+{
+ "track": "ft-meta",
+ "model": {
+  "base": "meta-models/Muse-Glimmer-30B",
+  "base_revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "adapter": "bobzhou0/muse-glimmer-30b-forecasting-lora",
+  "adapter_hf_commit": "d329929afa260f623a326ad3ef4a454533658532",
+  "lora_rank": 48,
+  "lora_alpha": 96,
+  "dataset": "bobzhou0/halo-forecasting-dataset",
+  "dataset_hf_commit": "24a0ade89bffc2824cdeadfb39140b2474618ec8",
+  "hf_visibility": "private"
+ },
+ "method": {
+  "stage1": "Stage 1 search-augmented RL: offline GRPO on whole on-policy search episodes (rank 32, two rounds)",
+  "stage2": "Stage 2 learned calibration: offline GRPO calibration pairs, logit g(p) = 0.5 * logit(p) (rank 16)"
+ },
+ "search_archive": {
+  "documents": 1264579,
+  "cc_news_articles": 262504,
+  "common_crawl_pages": 1002075,
+  "crawl_range": [
+   "2024-06-01",
+   "2026-10-15"
+  ],
+  "leaked_documents_in_training_episodes": 0,
+  "training_episodes_audited": 4000
+ },
+ "significance": "paired cluster bootstrap over questions, 2,000 resamples (forecasting/eval.py --compare); diff = trained minus base",
+ "fresh": {
+  "split": "200 questions resolved 2026-10-01..2026-12-11 x 3 seeds",
+  "trained": {
+   "n": 600,
+   "brier": 0.2073,
+   "log_score": -0.6126,
+   "ece": 0.1508,
+   "malformed_rate": 0.0,
+   "murphy_reliability": 0.0313,
+   "murphy_resolution": 0.0699
+  },
+  "hybrid_base": {
+   "n": 600,
+   "brier": 0.2219,
+   "log_score": -0.7569,
+   "ece": 0.1844,
+   "malformed_rate": 0.02,
+   "murphy_reliability": 0.0427,
+   "murphy_resolution": 0.0627
+  },
+  "stage1_search_rl": {
+   "n": 600,
+   "brier": 0.221,
+   "log_score": -0.7641,
+   "ece": 0.1784,
+   "malformed_rate": 0.0117,
+   "murphy_reliability": 0.0422,
+   "murphy_resolution": 0.0621
+  },
+  "paired_trained_vs_hybrid_base": {
+   "brier": {
+    "diff": -0.0146,
+    "ci95": [
+     -0.0314,
+     0.0009
+    ],
+    "p": 0.077
+   },
+   "log_score": {
+    "diff": 0.1443,
+    "ci95": [
+     0.0616,
+     0.2372
+    ],
+    "p": 0.0
+   },
+   "ece": {
+    "diff": -0.0336,
+    "ci95": [
+     -0.0685,
+     -0.0039
+    ],
+    "p": 0.025
+   },
+   "reliability": {
+    "diff": -0.0114,
+    "ci95": [
+     -0.0273,
+     0.0014
+    ],
+    "p": 0.081
+   }
+  },
+  "early_4_turn_capped_base": {
+   "brier": 0.2358
+  },
+  "external_baselines": {
+   "nikhilchandak/OpenForecaster-8B": {
+    "brier": 0.2947,
+    "log_score": -0.8277,
+    "ece": 0.2546,
+    "malformed_rate": 0.0
+   },
+   "LightningRodLabs/foresight-32B": {
+    "brier": 0.3403,
+    "log_score": -0.9858,
+    "ece": 0.3252,
+    "malformed_rate": 0.0
+   },
+   "gemini-3.8-flash (commercial Flash baseline)": {
+    "brier": 0.2086,
+    "source": "reported from an earlier run on the same fresh split; not rerun with this archive"
+   }
+  },
+  "calibration_bins_trained": [
+   {
+    "bin_lo": 0.0,
+    "bin_hi": 0.1,
+    "n": 54,
+    "mean_forecast": 0.0684,
+    "observed_yes_rate": 0.0926
+   },
+   {
+    "bin_lo": 0.1,
+    "bin_hi": 0.2,
+    "n": 134,
+    "mean_forecast": 0.1446,
+    "observed_yes_rate": 0.291
+   },
+   {
+    "bin_lo": 0.2,
+    "bin_hi": 0.3,
+    "n": 58,
+    "mean_forecast": 0.2274,
+    "observed_yes_rate": 0.6034
+   },
+   {
+    "bin_lo": 0.3,
+    "bin_hi": 0.4,
+    "n": 56,
+    "mean_forecast": 0.348,
+    "observed_yes_rate": 0.4464
+   },
+   {
+    "bin_lo": 0.4,
+    "bin_hi": 0.5,
+    "n": 42,
+    "mean_forecast": 0.4214,
+    "observed_yes_rate": 0.6429
+   },
+   {
+    "bin_lo": 0.5,
+    "bin_hi": 0.6,
+    "n": 65,
+    "mean_forecast": 0.5451,
+    "observed_yes_rate": 0.7231
+   },
+   {
+    "bin_lo": 0.6,
+    "bin_hi": 0.7,
+    "n": 82,
+    "mean_forecast": 0.6309,
+    "observed_yes_rate": 0.8049
+   },
+   {
+    "bin_lo": 0.7,
+    "bin_hi": 0.8,
+    "n": 30,
+    "mean_forecast": 0.7487,
+    "observed_yes_rate": 0.8333
+   },
+   {
+    "bin_lo": 0.8,
+    "bin_hi": 0.9,
+    "n": 51,
+    "mean_forecast": 0.8684,
+    "observed_yes_rate": 0.9412
+   },
+   {
+    "bin_lo": 0.9,
+    "bin_hi": 1.0,
+    "n": 28,
+    "mean_forecast": 0.9236,
+    "observed_yes_rate": 0.8929
+   }
+  ]
+ },
+ "dev_2026": {
+  "trained": {
+   "n": 300,
+   "brier": 0.2444,
+   "log_score": -0.6979,
+   "ece": 0.1653,
+   "malformed_rate": 0.0033,
+   "murphy_reliability": 0.0304,
+   "murphy_resolution": 0.0352
+  },
+  "hybrid_base": {
+   "n": 300,
+   "brier": 0.2673,
+   "log_score": -0.8661,
+   "ece": 0.2114,
+   "malformed_rate": 0.02,
+   "murphy_reliability": 0.0545,
+   "murphy_resolution": 0.0356
+  },
+  "stage1_search_rl": {
+   "n": 300,
+   "brier": 0.2587,
+   "log_score": -0.8507,
+   "ece": 0.1932,
+   "malformed_rate": 0.0233,
+   "murphy_reliability": 0.045,
+   "murphy_resolution": 0.0353
+  },
+  "early_4_turn_capped_base": {
+   "brier": 0.2945
+  },
+  "paired_trained_vs_hybrid_base": {
+   "brier": {
+    "diff": -0.0229,
+    "ci95": [
+     -0.0444,
+     -0.0017
+    ],
+    "p": 0.039
+   },
+   "log_score": {
+    "diff": 0.1682,
+    "ci95": [
+     0.0892,
+     0.2541
+    ],
+    "p": 0.0
+   },
+   "ece": {
+    "diff": -0.0462,
+    "ci95": [
+     -0.0827,
+     -0.0153
+    ],
+    "p": 0.003
+   },
+   "reliability": {
+    "diff": -0.0241,
+    "ci95": [
+     -0.0432,
+     -0.0067
+    ],
+    "p": 0.006
+   }
+  }
+ },
+ "forecastbench_2026_blind": {
+  "round": "2026-09-27",
+  "n": 200,
+  "composition": "100 market + 100 dataset, zero-overlap filtered, no crowd price given",
+  "trained": {
+   "n": 200,
+   "brier": 0.1824,
+   "log_score": -0.5409,
+   "ece": 0.0434,
+   "malformed_rate": 0.0,
+   "murphy_reliability": 0.0042,
+   "murphy_resolution": 0.0499
+  },
+  "base": {
+   "n": 200,
+   "brier": 0.1825,
+   "log_score": -0.5535,
+   "ece": 0.0813,
+   "malformed_rate": 0.025,
+   "murphy_reliability": 0.0082,
+   "murphy_resolution": 0.0514
+  },
+  "stage1_search_rl": {
+   "brier": 0.1797
+  },
+  "paired_trained_vs_base": {
+   "brier": {
+    "diff": -0.0001,
+    "ci95": [
+     -0.0149,
+     0.0138
+    ],
+    "p": 0.986
+   },
+   "log_score": {
+    "diff": 0.0126,
+    "ci95": [
+     -0.0395,
+     0.0688
+    ],
+    "p": 0.677
+   },
+   "ece": {
+    "diff": -0.0379,
+    "ci95": [
+     -0.0803,
+     0.0306
+    ],
+    "p": 0.421
+   },
+   "reliability": {
+    "diff": -0.004,
+    "ci95": [
+     -0.0222,
+     0.0091
+    ],
+    "p": 0.507
+   }
+  }
+ },
+ "forecastbench_2026_with_freeze_values": {
+  "n": 100,
+  "composition": "100 market questions with the crowd price at the freeze date",
+  "trained": {
+   "n": 100,
+   "brier": 0.1575,
+   "log_score": -0.4845,
+   "ece": 0.0951,
+   "malformed_rate": 0.0,
+   "murphy_reliability": 0.0148,
+   "murphy_resolution": 0.0993
+  },
+  "base": {
+   "n": 100,
+   "brier": 0.1314,
+   "log_score": -0.3971,
+   "ece": 0.0871,
+   "malformed_rate": 0.0,
+   "murphy_reliability": 0.0166,
+   "murphy_resolution": 0.1334
+  },
+  "stage1_search_rl": {
+   "n": 100,
+   "brier": 0.1287,
+   "log_score": -0.3903,
+   "ece": 0.0875,
+   "malformed_rate": 0.0,
+   "murphy_reliability": 0.0164,
+   "murphy_resolution": 0.1381
+  },
+  "raw_crowd_price": {
+   "brier": 0.1291
+  },
+  "paired_trained_vs_base": {
+   "brier": {
+    "diff": 0.0261,
+    "ci95": [
+     0.0063,
+     0.0504
+    ],
+    "p": 0.007
+   },
+   "log_score": {
+    "diff": -0.0874,
+    "ci95": [
+     -0.1461,
+     -0.0385
+    ],
+    "p": 0.0
+   },
+   "ece": {
+    "diff": 0.008,
+    "ci95": [
+     -0.0587,
+     0.0583
+    ],
+    "p": 0.864
+   },
+   "reliability": {
+    "diff": -0.0017,
+    "ci95": [
+     -0.03,
+     0.0164
+    ],
+    "p": 0.7
+   }
+  },
+  "paired_stage1_vs_base": {
+   "brier": {
+    "diff": -0.0027,
+    "ci95": [
+     -0.0112,
+     0.0065
+    ],
+    "p": 0.531
+   },
+   "log_score": {
+    "diff": 0.0068,
+    "ci95": [
+     -0.0136,
+     0.026
+    ],
+    "p": 0.492
+   },
+   "ece": {
+    "diff": 0.0004,
+    "ci95": [
+     -0.0435,
+     0.0359
+    ],
+    "p": 0.946
+   },
+   "reliability": {
+    "diff": -0.0002,
+    "ci95": [
+     -0.0167,
+     0.012
+    ],
+    "p": 0.9
+   }
+  },
+  "overall_50_50": {
+   "base": 0.1377,
+   "stage1_search_rl": 0.14,
+   "forecastbench_public_median_reference": 0.139,
+   "definition": "mean of the with-freeze market Brier and the blind dataset Brier",
+   "reference_caveat": "ForecastBench tournament leaderboard Public median, Brier Overall, aggregated over many rounds and horizons; not computed on this 200-question subset, so not directly comparable."
+  },
+  "limitation": "The fixed-slope calibration map does not depend on context, so it pulls crowd-anchored market forecasts toward 0.5."
+ },
+ "general_capabilities": {
+  "n": 750,
+  "trained_accuracy": 0.9493,
+  "base_accuracy": 0.948,
+  "mmlu": {
+   "n": 300,
+   "trained": 0.92,
+   "base": 0.9167
+  },
+  "gsm8k": {
+   "n": 300,
+   "trained": 0.9533,
+   "base": 0.9533
+  },
+  "instruction_following": {
+   "n": 150,
+   "trained": 1.0,
+   "base": 1.0
+  }
+ }
+}
