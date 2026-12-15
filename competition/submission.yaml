@@ -136,7 +136,7 @@ finetune:
 partner:
   used: "Modal: H200 jobs for rollouts, training and evals of the earlier rounds and the in-image CPU tests (apps prefixed ftmeta, USD 46.21). Firecrawl: dated web evidence for the earlier-round training and eval questions, kept only when published before each forecast date (2,810 credits). OpenRouter: anthropic/claude-haiku-5.5 as the outcome-blind judge for earlier-round reward ties (9,133 completions, USD 3.20). The final two-stage training and evals ran on H200 and RTX PRO 6000 GPUs."
   url: "https://bobzhou0-halo-ft-meta.static.hf.space"
-  video: ""
+  video: "https://huggingface.co/spaces/bobzhou0/halo-videos/resolve/main/ft_meta_catalyst_alpha.mp4"
 
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
