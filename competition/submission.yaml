@@ -179,7 +179,7 @@ finetune:
 partner:
   used: "modal: ran the earlier H200 experiments and CPU tests, about $33 in total; the reported run, profiling and verification used 1 x H200 GPU, with $0 additional Modal spend. lovable: hosts the writeup."
   url: "https://bobzhou0-halo-opt-meta.static.hf.space"  # where to look at what you built, for example a demo
-  video: ""
+  video: "https://huggingface.co/spaces/bobzhou0/halo-videos/resolve/main/halo_meta_explainer.mp4"
 
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
