@@ -125,7 +125,7 @@ finetune:
 partner:
   used: "Modal: earlier H200 development, sweeps, GPU tests, CPU checks and the earlier three-repeat comparison cost $58.65. The reported comparison, profiles and exactness tests ran on three H200 GPUs."
   url: "https://bobzhou0-halo-opt-gpt-oss.static.hf.space"         # where to look at what you built, for example a demo
-  video: ""
+  video: "https://huggingface.co/spaces/bobzhou0/halo-videos/resolve/main/opt_gpt_weight_sync.mp4"
 
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
